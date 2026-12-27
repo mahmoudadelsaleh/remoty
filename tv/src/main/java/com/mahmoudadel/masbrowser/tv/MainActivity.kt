@@ -701,6 +701,7 @@ class MainActivity : Activity() {
                     downloadId = -1
                     showStatus("التحميل فشل (كود " + reason + ")", false)
                 }
+                else -> Unit
             }
         }
     }
