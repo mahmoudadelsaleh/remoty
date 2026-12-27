@@ -707,7 +707,7 @@ class MainActivity : Activity() {
 
     private fun downloadRows(list: LinearLayout) {
         val manager = getSystemService(DownloadManager::class.java)
-        val cursor = manager.query(DownloadManager.Query().setSortingOrder(DownloadManager.Query.ORDER_DESCENDING))
+        val cursor = manager.query(DownloadManager.Query())
         var shown = 0
         cursor.use { c ->
             while (c.moveToNext() && shown < 20) {
