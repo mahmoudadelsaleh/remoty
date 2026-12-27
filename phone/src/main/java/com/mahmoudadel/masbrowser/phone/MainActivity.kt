@@ -1,0 +1,337 @@
+package com.mahmoudadel.masbrowser.phone
+
+import android.app.Activity
+import android.content.SharedPreferences
+import android.graphics.Color
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
+import android.text.TextWatcher
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import org.json.JSONObject
+import java.util.concurrent.Executors
+
+/** The phone half: find the TV, then type, navigate and open pages on it. */
+class MainActivity : Activity() {
+
+    private lateinit var prefs: SharedPreferences
+    private lateinit var ipField: EditText
+    private lateinit var portField: EditText
+    private lateinit var pinField: EditText
+    private lateinit var statusView: TextView
+    private lateinit var textField: EditText
+    private lateinit var urlField: EditText
+
+    private val worker = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+    private var remote: Remote? = null
+    private var sending = false
+
+    private val sendText = Runnable {
+        val target = remote
+        val value = textField.text.toString()
+        if (target != null && !sending) {
+            sending = true
+            worker.execute {
+                val result = target.post("/text", JSONObject().put("t", value))
+                main.post { sending = false; noteResult(result, "الكتابة") }
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        prefs = getSharedPreferences("masbrowser_remote", MODE_PRIVATE)
+        buildUi()
+        restore()
+        connect(true)
+        main.postDelayed(pollState, 800)
+    }
+
+    override fun onDestroy() {
+        main.removeCallbacks(pollState)
+        worker.shutdownNow()
+        super.onDestroy()
+    }
+
+    // region UI
+
+    private fun buildUi() {
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setBackgroundColor(0xFF0B0F14.toInt())
+        root.setPadding(dp(18), dp(22), dp(18), dp(22))
+
+        val title = TextView(this)
+        title.text = "Mas Browser"
+        title.setTextColor(Color.WHITE)
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
+        root.addView(title)
+
+        val subtitle = TextView(this)
+        subtitle.text = "ريموت التلفزيون — نفس شبكة الواي فاي"
+        subtitle.setTextColor(0xFF8A93A3.toInt())
+        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        subtitle.setPadding(0, 0, 0, dp(14))
+        root.addView(subtitle)
+
+        val connectRow = LinearLayout(this)
+        connectRow.orientation = LinearLayout.HORIZONTAL
+        ipField = field("IP التلفزيون", 0)
+        portField = field("البورت", dp(78))
+        pinField = field("PIN", dp(84))
+        connectRow.addView(ipField, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        connectRow.addView(portField, LinearLayout.LayoutParams(dp(78), ViewGroup.LayoutParams.WRAP_CONTENT))
+        connectRow.addView(pinField, LinearLayout.LayoutParams(dp(84), ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(connectRow)
+
+        val actions = LinearLayout(this)
+        actions.orientation = LinearLayout.HORIZONTAL
+        actions.setPadding(0, dp(10), 0, dp(10))
+        actions.addView(button("اتصال") { connect(false) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        actions.addView(button("بحث في الشبكة") { discover() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(actions)
+
+        statusView = TextView(this)
+        statusView.text = "مش متصل"
+        statusView.setTextColor(0xFFB9C4D4.toInt())
+        statusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        statusView.setPadding(0, 0, 0, dp(14))
+        root.addView(statusView)
+
+        textField = EditText(this)
+        textField.hint = "اكتب هنا… الكلام يظهر على التلفزيون"
+        textField.setTextColor(Color.WHITE)
+        textField.setHintTextColor(0xFF8A93A3.toInt())
+        textField.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+        textField.setBackgroundColor(0xFF151C26.toInt())
+        textField.setPadding(dp(14), dp(10), dp(14), dp(10))
+        textField.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                main.removeCallbacks(sendText)
+                main.postDelayed(sendText, 120)
+            }
+        })
+        root.addView(textField, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        root.addView(spacer(dp(12)))
+
+        val upRow = LinearLayout(this)
+        upRow.orientation = LinearLayout.HORIZONTAL
+        upRow.gravity = Gravity.CENTER_HORIZONTAL
+        upRow.addView(pad("▲") { key("up") }, padParams())
+        root.addView(upRow)
+
+        val midRow = LinearLayout(this)
+        midRow.orientation = LinearLayout.HORIZONTAL
+        midRow.gravity = Gravity.CENTER_HORIZONTAL
+        midRow.addView(pad("◀") { key("left") }, padParams())
+        midRow.addView(pad("OK") { key("enter") }, padParams())
+        midRow.addView(pad("▶") { key("right") }, padParams())
+        root.addView(midRow)
+
+        val downRow = LinearLayout(this)
+        downRow.orientation = LinearLayout.HORIZONTAL
+        downRow.gravity = Gravity.CENTER_HORIZONTAL
+        downRow.addView(pad("▼") { key("down") }, padParams())
+        root.addView(downRow)
+
+        root.addView(spacer(dp(10)))
+
+        val navRow = LinearLayout(this)
+        navRow.orientation = LinearLayout.HORIZONTAL
+        navRow.addView(button("رجوع") { key("back") }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        navRow.addView(button("الرئيسية") { key("home") }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        navRow.addView(button("تحديث") { key("refresh") }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        navRow.addView(button("مؤشر") { key("pointer") }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(navRow)
+
+        root.addView(spacer(dp(12)))
+
+        val urlRow = LinearLayout(this)
+        urlRow.orientation = LinearLayout.HORIZONTAL
+        urlField = field("افتح موقع على التلفزيون", 0)
+        urlRow.addView(urlField, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val open = button("افتح") { openUrl() }
+        urlRow.addView(open, LinearLayout.LayoutParams(dp(90), ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(urlRow)
+
+        val hint = TextView(this)
+        hint.text = "لو الشاشة بتاعة التلفزيون بتقول \"اضغط على خانة الكتابة\"، اضغط عليها بالريموت الأول وبعدين اكتب من هنا."
+        hint.setTextColor(0xFF6F7A8A.toInt())
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        hint.setPadding(0, dp(14), 0, 0)
+        root.addView(hint)
+
+        val scroll = ScrollView(this)
+        scroll.addView(root)
+        setContentView(scroll)
+    }
+
+    private fun field(hint: String, width: Int): EditText {
+        val view = EditText(this)
+        view.hint = hint
+        view.setSingleLine(true)
+        view.setTextColor(Color.WHITE)
+        view.setHintTextColor(0xFF8A93A3.toInt())
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+        view.setBackgroundColor(0xFF151C26.toInt())
+        view.setPadding(dp(12), dp(10), dp(12), dp(10))
+        if (width > 0) view.layoutParams = LinearLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT)
+        return view
+    }
+
+    private fun button(label: String, onClick: () -> Unit): Button {
+        val view = Button(this)
+        view.text = label
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        view.setOnClickListener { onClick() }
+        return view
+    }
+
+    private fun pad(label: String, onClick: () -> Unit): TextView {
+        val view = TextView(this)
+        view.text = label
+        view.setTextColor(Color.WHITE)
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+        view.gravity = Gravity.CENTER
+        view.setBackgroundColor(0xFF1B2230.toInt())
+        view.isClickable = true
+        view.setOnClickListener { onClick() }
+        return view
+    }
+
+    private fun padParams(): LinearLayout.LayoutParams {
+        val params = LinearLayout.LayoutParams(dp(88), dp(64))
+        params.marginStart = dp(6)
+        params.marginEnd = dp(6)
+        return params
+    }
+
+    private fun spacer(height: Int): View {
+        val view = View(this)
+        view.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, height)
+        return view
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    // endregion
+
+    // region actions
+
+    private fun restore() {
+        ipField.setText(prefs.getString("ip", ""))
+        portField.setText(prefs.getString("port", Wire.CONTROL_PORT.toString()))
+        pinField.setText(prefs.getString("pin", ""))
+    }
+
+    private fun connect(silent: Boolean) {
+        val ip = ipField.text.toString().trim()
+        val port = portField.text.toString().trim().toIntOrNull() ?: Wire.CONTROL_PORT
+        val pin = pinField.text.toString().trim()
+        if (ip.isEmpty()) {
+            if (!silent) status("اكتب IP التلفزيون أو اضغط بحث في الشبكة")
+            return
+        }
+        val target = Remote(ip, port, pin)
+        remote = target
+        prefs.edit().putString("ip", ip).putString("port", port.toString()).putString("pin", pin).apply()
+        worker.execute {
+            val state = target.get("/state")
+            main.post {
+                if (state == null) {
+                    status("مش لاقي التلفزيون على " + ip + ":" + port)
+                } else if (state.optString("error") == "pin") {
+                    status("الـ PIN غلط — الـ PIN مكتوب تحت على شاشة التلفزيون")
+                } else {
+                    status("متصل · " + (state.optString("title").ifBlank { state.optString("url") }))
+                }
+            }
+        }
+    }
+
+    private fun discover() {
+        status("بيدوّر على التلفزيون…")
+        Finder.browse(this) { host, port ->
+            main.post {
+                ipField.setText(host)
+                portField.setText(port.toString())
+                status("لقيت التلفزيون على " + host)
+                connect(true)
+            }
+        }
+        worker.execute {
+            Finder.sweep { host, port ->
+                main.post {
+                    if (ipField.text.toString().trim().isEmpty()) {
+                        ipField.setText(host)
+                        portField.setText(port.toString())
+                        status("لقيت التلفزيون على " + host)
+                        connect(true)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun key(name: String) {
+        val target = remote ?: return
+        worker.execute {
+            val result = target.post("/key", JSONObject().put("k", name))
+            main.post { noteResult(result, "الأمر") }
+        }
+    }
+
+    private fun openUrl() {
+        val target = remote ?: return
+        val raw = urlField.text.toString().trim()
+        if (raw.isEmpty()) return
+        val url = if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "https://" + raw
+        worker.execute {
+            val result = target.post("/url", JSONObject().put("u", url))
+            main.post { noteResult(result, "فتح الموقع") }
+        }
+    }
+
+    private fun noteResult(result: JSONObject?, what: String) {
+        if (result == null) {
+            status(what + " مش واصل — التلفزيون مقفول أو الشبكة اتقطعت")
+        } else if (result.optString("error") == "pin") {
+            status("الـ PIN غلط")
+        }
+    }
+
+    private fun status(text: String) {
+        statusView.text = text
+    }
+
+    private val pollState = object : Runnable {
+        override fun run() {
+            val target = remote
+            if (target != null) {
+                worker.execute {
+                    val state = target.get("/state")
+                    if (state != null && state.optString("error") != "pin") {
+                        val title = state.optString("title").ifBlank { state.optString("url") }
+                        main.post { status("متصل · " + title) }
+                    }
+                }
+            }
+            main.postDelayed(this, 2500)
+        }
+    }
+
+    // endregion
+}

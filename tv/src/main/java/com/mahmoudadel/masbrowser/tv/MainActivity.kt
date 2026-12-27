@@ -1,0 +1,884 @@
+package com.mahmoudadel.masbrowser.tv
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.DownloadManager
+import android.content.Intent
+import android.graphics.Color
+import android.net.Uri
+import android.os.Bundle
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.URLUtil
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import org.json.JSONObject
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/**
+ * Mas Browser for Android TV: one WebView, a focus model that works with a D-pad, a pointer
+ * mode for pages that need a mouse, downloads through DownloadManager, and a LAN control
+ * server the phone app drives.
+ */
+class MainActivity : Activity() {
+
+    private lateinit var store: Store
+    private lateinit var root: FrameLayout
+    private lateinit var column: LinearLayout
+    private lateinit var web: WebView
+    private lateinit var address: EditText
+    private lateinit var statusView: TextView
+    private lateinit var pinView: TextView
+    private lateinit var chrome: Chrome
+
+    private var panel: View? = null
+    private var fullscreenView: View? = null
+    private var currentUrl: String = Wire.HOME_URL
+    private var pointerMode = false
+    private var progress = 100
+    private var lastBackAt = 0L
+    private var control: ControlServer? = null
+    private var downloadId = -1L
+    private var downloadName = ""
+    private var defaultUa = ""
+    private val main = Handler(Looper.getMainLooper())
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        store = Store(this)
+        buildUi()
+        startControl()
+        loadHome()
+        showPin(15000)
+    }
+
+    override fun onDestroy() {
+        control?.stop()
+        Discovery.unregister()
+        super.onDestroy()
+    }
+
+    // region UI
+
+    private fun buildUi() {
+        root = FrameLayout(this)
+        column = LinearLayout(this)
+        column.orientation = LinearLayout.VERTICAL
+
+        web = WebView(this)
+        defaultUa = web.settings.userAgentString ?: ""
+        configureWeb()
+
+        val bar = LinearLayout(this)
+        bar.orientation = LinearLayout.HORIZONTAL
+        bar.gravity = Gravity.CENTER_VERTICAL
+        bar.setBackgroundColor(0xF012161C.toInt())
+        bar.setPadding(dp(12), dp(6), dp(12), dp(6))
+
+        address = EditText(this)
+        address.setSingleLine(true)
+        address.hint = "عنوان الموقع أو بحث"
+        address.setTextColor(Color.WHITE)
+        address.setHintTextColor(0xFF8A93A3.toInt())
+        address.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+        address.imeOptions = EditorInfo.IME_ACTION_GO
+        address.setBackgroundColor(0xFF1B2230.toInt())
+        address.setPadding(dp(14), dp(4), dp(14), dp(4))
+        address.setOnEditorActionListener { _, actionId, event ->
+            val go = actionId == EditorInfo.IME_ACTION_GO || (event != null && event.keyCode == KeyEvent.KEYCODE_ENTER)
+            if (go) {
+                val text = address.text.toString().trim()
+                if (text.isNotEmpty()) load(text)
+                address.clearFocus()
+                web.requestFocus()
+                true
+            } else {
+                false
+            }
+        }
+        val addressParams = LinearLayout.LayoutParams(0, dp(44), 1f)
+        bar.addView(address, addressParams)
+
+        bar.addView(chip("★") { showPanel(PANEL_BOOKMARKS) })
+        bar.addView(chip("⬇") { showPanel(PANEL_DOWNLOADS) })
+        bar.addView(chip("☰") { showPanel(PANEL_MENU) })
+
+        column.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        column.addView(web, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        root.addView(column, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
+        statusView = TextView(this)
+        statusView.setTextColor(Color.WHITE)
+        statusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+        statusView.setBackgroundColor(0xCC101418.toInt())
+        statusView.setPadding(dp(16), dp(8), dp(16), dp(8))
+        statusView.visibility = View.GONE
+        val statusParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        statusParams.gravity = Gravity.BOTTOM or Gravity.START
+        statusParams.setMargins(dp(16), 0, 0, dp(16))
+        root.addView(statusView, statusParams)
+
+        pinView = TextView(this)
+        pinView.setTextColor(0xFFB9C4D4.toInt())
+        pinView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+        pinView.setBackgroundColor(0xCC101418.toInt())
+        pinView.setPadding(dp(16), dp(8), dp(16), dp(8))
+        pinView.visibility = View.GONE
+        val pinParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        pinParams.gravity = Gravity.BOTTOM or Gravity.END
+        pinParams.setMargins(0, 0, dp(16), dp(16))
+        root.addView(pinView, pinParams)
+
+        setContentView(root)
+        updatePin()
+    }
+
+    private fun chip(label: String, onClick: () -> Unit): TextView {
+        val view = TextView(this)
+        view.text = label
+        view.setTextColor(Color.WHITE)
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+        view.gravity = Gravity.CENTER
+        view.isFocusable = true
+        view.isClickable = true
+        view.setBackgroundColor(0xFF1B2230.toInt())
+        view.setOnClickListener { onClick() }
+        view.setOnFocusChangeListener { v, hasFocus ->
+            v.setBackgroundColor(if (hasFocus) 0xFF2F6FEB.toInt() else 0xFF1B2230.toInt())
+        }
+        val params = LinearLayout.LayoutParams(dp(54), dp(44))
+        params.marginStart = dp(8)
+        view.layoutParams = params
+        return view
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun configureWeb() {
+        web.setBackgroundColor(Color.BLACK)
+        web.isFocusable = true
+        web.isFocusableInTouchMode = true
+        web.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            databaseEnabled = true
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            builtInZoomControls = false
+            displayZoomControls = false
+            setSupportZoom(false)
+            mediaPlaybackRequiresUserGesture = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            cacheMode = WebSettings.LOAD_DEFAULT
+            setSupportMultipleWindows(true)
+            javaScriptCanOpenWindowsAutomatically = true
+            allowFileAccess = false
+            allowContentAccess = false
+            userAgentString = if (store.desktopUa) DESKTOP_UA else defaultUa
+        }
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
+        web.addJavascriptInterface(HomeBridge(), "MasHome")
+        web.webViewClient = Client()
+        chrome = Chrome()
+        web.webChromeClient = chrome
+        web.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+            startDownload(url, userAgent, contentDisposition, mimeType)
+        }
+        web.requestFocus()
+    }
+
+    // endregion
+
+    // region navigation
+
+    private fun load(raw: String) {
+        val url = normalize(raw)
+        currentUrl = url
+        updateAddress()
+        web.loadUrl(url)
+        web.requestFocus()
+        closePanel()
+    }
+
+    private fun normalize(raw: String): String {
+        val text = raw.trim()
+        if (text.isEmpty()) return Wire.HOME_URL
+        if (text == "home" || text == "about:home") return Wire.HOME_URL
+        if (text.startsWith("http://") || text.startsWith("https://") || text.startsWith("about:") || text.startsWith("data:")) return text
+        return if (text.contains(" ") || !text.contains(".")) {
+            "https://www.google.com/search?q=" + Uri.encode(text)
+        } else {
+            "https://" + text
+        }
+    }
+
+    private fun loadHome() {
+        currentUrl = Wire.HOME_URL
+        address.setText("")
+        web.loadDataWithBaseURL(Wire.HOME_URL, homeHtml(), "text/html", "UTF-8", null)
+        web.requestFocus()
+        closePanel()
+    }
+
+    private fun updateAddress() {
+        if (currentUrl == Wire.HOME_URL) {
+            address.setText("")
+            address.hint = "عنوان الموقع أو بحث"
+        } else {
+            address.setText(displayUrl(currentUrl))
+        }
+    }
+
+    private fun displayUrl(url: String): String {
+        if (url == Wire.HOME_URL) return ""
+        return url.removePrefix("https://").removePrefix("http://").removePrefix("www.")
+    }
+
+    private fun shortUrl(url: String): String {
+        val clean = displayUrl(url)
+        return if (clean.length > 46) clean.substring(0, 46) + "…" else clean
+    }
+
+    private fun homeHtml(): String {
+        val fixed = listOf(
+            "جوجل" to "https://www.google.com",
+            "يوتيوب" to "https://www.youtube.com",
+            "ويكيبيديا" to "https://ar.wikipedia.org",
+            "فيسبوك" to "https://www.facebook.com"
+        )
+        val top = store.topSites(8)
+        val builder = StringBuilder()
+        builder.append("<!doctype html><html dir=\"rtl\" lang=\"ar\"><head><meta charset=\"utf-8\">")
+        builder.append("<meta name=\"viewport\" content=\"width=1280\"><title>Mas Browser</title><style>")
+        builder.append("body{margin:0;background:#0b0f14;color:#e8edf5;font-family:sans-serif}")
+        builder.append(".wrap{padding:40px 56px}h1{font-size:44px;margin:0 0 6px}")
+        builder.append(".sub{color:#8a93a3;font-size:20px;margin-bottom:26px}")
+        builder.append(".grid{display:flex;flex-wrap:wrap;gap:18px}")
+        builder.append(".card{background:#151c26;border:2px solid #1f2a38;border-radius:18px;padding:16px 20px;width:280px;cursor:pointer}")
+        builder.append(".card:focus,.card:hover{border-color:#4da3ff;background:#1b2532;outline:none}")
+        builder.append(".card .t{font-size:24px;margin-bottom:6px}.card .u{color:#8a93a3;font-size:15px;word-break:break-all}")
+        builder.append(".note{margin-top:34px;background:#1a1410;border:1px solid #4a3520;color:#f0c48a;padding:18px 22px;border-radius:14px;font-size:19px;line-height:1.6}")
+        builder.append(".hint{margin-top:16px;color:#8a93a3;font-size:17px}")
+        builder.append("</style></head><body><div class=\"wrap\">")
+        builder.append("<h1>Mas Browser</h1>")
+        builder.append("<div class=\"sub\">متصفح التلفزيون — تحكم من الموبايل على نفس الشبكة</div>")
+        builder.append("<div class=\"grid\">")
+        for (site in top) builder.append(card(site.title, site.url))
+        for (pair in fixed) {
+            if (top.none { it.url == pair.second }) builder.append(card(pair.first, pair.second))
+        }
+        builder.append("</div>")
+        builder.append("<div class=\"note\">مواقع الفيديو المحمية (نتفليكس وديزني وشبهها) مش هتشتغل جوه المتصفح ده، لأنها محتاجة Widevine مش موجود في WebView. يوتيوب والمواقع العادية شغالة.</div>")
+        builder.append("<div class=\"hint\">للتحكم من الموبايل: افتح تطبيق Mas Browser على الموبايل، اكتب الـ IP والـ PIN اللي تحت على الشاشة.</div>")
+        builder.append("</div></body></html>")
+        return builder.toString()
+    }
+
+    private fun card(title: String, url: String): String {
+        val heading = escapeHtml(title.ifBlank { url })
+        val sub = escapeHtml(shortUrl(url))
+        val js = escapeJs(url)
+        return "<div class=\"card\" tabindex=\"0\" onclick=\"MasHome.open('" + js + "')\"><div class=\"t\">" + heading + "</div><div class=\"u\">" + sub + "</div></div>"
+    }
+
+    private fun escapeHtml(value: String): String = value
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("\"", "&quot;")
+
+    private fun escapeJs(value: String): String = value
+        .replace("\\", "\\\\")
+        .replace("'", "\\'")
+
+    // endregion
+
+    // region web clients
+
+    private inner class Client : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+            val url = request?.url?.toString() ?: return false
+            return intercept(url)
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
+            val target = url ?: return false
+            return intercept(target)
+        }
+
+        override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+            currentUrl = url ?: currentUrl
+            progress = 0
+            updateAddress()
+        }
+
+        override fun onPageFinished(view: WebView?, url: String?) {
+            currentUrl = url ?: currentUrl
+            progress = 100
+            updateAddress()
+            store.visit(currentUrl, view?.title ?: "")
+            if (pointerMode) installCursor()
+            hideStatus()
+        }
+
+        override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+            if (request?.isForMainFrame == true) {
+                showStatus("مش قادر أفتح الصفحة. جرّب موقع تاني أو اتأكد من النت.", false)
+            }
+        }
+    }
+
+    private inner class Chrome : WebChromeClient() {
+        override fun onProgressChanged(view: WebView?, newProgress: Int) {
+            progress = newProgress
+            if (newProgress in 1..99) showStatus("جاري التحميل… " + newProgress + "%", true)
+        }
+
+        override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+            if (view == null) return
+            fullscreenView = view
+            root.addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            column.visibility = View.GONE
+            showStatus("رجوع يخرج من الفيديو", false)
+        }
+
+        override fun onHideCustomView() {
+            val view = fullscreenView ?: return
+            root.removeView(view)
+            fullscreenView = null
+            column.visibility = View.VISIBLE
+        }
+
+        override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message?): Boolean {
+            val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+            val temp = WebView(this@MainActivity)
+            temp.webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(v: WebView?, request: WebResourceRequest?): Boolean {
+                    val url = request?.url?.toString()
+                    if (url != null) load(url)
+                    v?.destroy()
+                    return true
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun shouldOverrideUrlLoading(v: WebView?, url: String?): Boolean {
+                    if (url != null) load(url)
+                    v?.destroy()
+                    return true
+                }
+            }
+            transport.webView = temp
+            resultMsg.sendToTarget()
+            return true
+        }
+    }
+
+    private inner class HomeBridge {
+        @JavascriptInterface
+        fun open(url: String) {
+            runOnUiThread { load(url) }
+        }
+
+        @JavascriptInterface
+        fun bookmark(url: String, title: String) {
+            runOnUiThread {
+                store.toggleBookmark(url, title)
+                loadHome()
+            }
+        }
+
+        @JavascriptInterface
+        fun menu() {
+            runOnUiThread { showPanel(PANEL_MENU) }
+        }
+    }
+
+    private fun intercept(url: String): Boolean {
+        val scheme = Uri.parse(url).scheme?.lowercase() ?: ""
+        return when (scheme) {
+            "http", "https", "about", "data", "file", "javascript" -> false
+            "mailto", "tel", "sms", "market", "intent" -> {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                } catch (t: Throwable) {
+                    showStatus("مفيش تطبيق يفتح الرابط ده", false)
+                }
+                true
+            }
+            else -> false
+        }
+    }
+
+    // endregion
+
+    // region keys and pointer
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val code = event.keyCode
+        val down = event.action == KeyEvent.ACTION_DOWN
+        if (down) {
+            if (panel != null && (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE)) {
+                closePanel()
+                return true
+            }
+            if (code == KeyEvent.KEYCODE_BACK) {
+                handleBack()
+                return true
+            }
+            if (code == KeyEvent.KEYCODE_MENU) {
+                showPanel(PANEL_MENU)
+                return true
+            }
+            if (pointerMode && panel == null && fullscreenView == null) {
+                when (code) {
+                    KeyEvent.KEYCODE_DPAD_UP -> { moveCursor("up"); return true }
+                    KeyEvent.KEYCODE_DPAD_DOWN -> { moveCursor("down"); return true }
+                    KeyEvent.KEYCODE_DPAD_LEFT -> { moveCursor("left"); return true }
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> { moveCursor("right"); return true }
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> { clickCursor(); return true }
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun handleBack() {
+        if (panel != null) {
+            closePanel()
+            return
+        }
+        if (fullscreenView != null) {
+            chrome.onHideCustomView()
+            return
+        }
+        if (address.hasFocus()) {
+            address.clearFocus()
+            web.requestFocus()
+            return
+        }
+        if (pointerMode) {
+            togglePointer()
+            return
+        }
+        if (web.canGoBack()) {
+            web.goBack()
+            return
+        }
+        if (currentUrl != Wire.HOME_URL) {
+            loadHome()
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (now - lastBackAt < 2000) {
+            finish()
+            return
+        }
+        lastBackAt = now
+        showStatus("اضغط رجوع مرة تانية للخروج من التطبيق", false)
+    }
+
+    private fun sendKey(code: Int) {
+        if (!web.hasFocus()) web.requestFocus()
+        val now = SystemClock.uptimeMillis()
+        web.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0))
+        web.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0))
+    }
+
+    private fun moveCursor(direction: String) {
+        val step = 64
+        val dx = when (direction) { "left" -> -step; "right" -> step; else -> 0 }
+        val dy = when (direction) { "up" -> -step; "down" -> step; else -> 0 }
+        web.evaluateJavascript(Js.move(dx, dy), null)
+    }
+
+    private fun clickCursor() {
+        web.evaluateJavascript(Js.CLICK, null)
+    }
+
+    private fun installCursor() {
+        web.evaluateJavascript(Js.INSTALL, null)
+    }
+
+    private fun togglePointer() {
+        pointerMode = !pointerMode
+        if (pointerMode) {
+            installCursor()
+            showStatus("وضع المؤشر: حرّك بالأسهم واضغط OK للضغط. رجوع يقفله.", false)
+        } else {
+            web.evaluateJavascript(Js.HIDE, null)
+            showStatus("وضع المؤشر مقفول", false)
+        }
+        closePanel()
+    }
+
+    // endregion
+
+    // region panels
+
+    private fun showPanel(kind: Int) {
+        closePanel()
+        val box = FrameLayout(this)
+        box.setBackgroundColor(0xF00A0D12.toInt())
+        val scroll = ScrollView(this)
+        val list = LinearLayout(this)
+        list.orientation = LinearLayout.VERTICAL
+        list.setPadding(dp(56), dp(28), dp(56), dp(28))
+
+        val title = TextView(this)
+        title.text = panelTitle(kind)
+        title.setTextColor(Color.WHITE)
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
+        title.setPadding(0, 0, 0, dp(16))
+        list.addView(title)
+
+        when (kind) {
+            PANEL_MENU -> {
+                row(list, "الرئيسية", "الصفحة اللي فيها مواقعك") { loadHome() }
+                row(list, "رجوع", "يرجع في الصفحة الأول") { web.goBack(); closePanel() }
+                row(list, "تقدّم", "") { if (web.canGoForward()) web.goForward(); closePanel() }
+                row(list, "تحديث", "") { web.reload(); closePanel() }
+                row(list, "المفضلة ★", "المواقع المحفوظة") { showPanel(PANEL_BOOKMARKS) }
+                row(list, "السجل", "آخر المواقع") { showPanel(PANEL_HISTORY) }
+                row(list, "التحميلات ⬇", "الملفات اللي نزلت") { showPanel(PANEL_DOWNLOADS) }
+                row(list, if (pointerMode) "وضع المؤشر: شغال" else "وضع المؤشر: مقفول", "للصفحات اللي محتاجة ماوس") { togglePointer() }
+                row(list, if (store.desktopUa) "نسخة سطح المكتب: شغالة" else "نسخة الموبايل: شغالة", "بدّل شكل المواقع") {
+                    store.desktopUa = !store.desktopUa
+                    web.settings.userAgentString = if (store.desktopUa) DESKTOP_UA else defaultUa
+                    web.reload()
+                    closePanel()
+                }
+                row(list, "PIN جديد للموبايل", "التحكم: " + localIp() + ":" + Wire.CONTROL_PORT) {
+                    store.rotatePin()
+                    updatePin()
+                    showPin(15000)
+                    closePanel()
+                }
+                val note = TextView(this)
+                note.text = "مواقع الفيديو المحمية (نتفليكس وشبهها) مش هتشتغل جوه المتصفح ده. يوتيوب والمواقع العادية شغالة."
+                note.setTextColor(0xFFF0C48A.toInt())
+                note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                note.setPadding(0, dp(18), 0, 0)
+                list.addView(note)
+            }
+            PANEL_BOOKMARKS -> {
+                val items = store.bookmarks()
+                if (items.isEmpty()) row(list, "مفيش مواقع محفوظة", "افتح موقع واضغط ★") { closePanel() }
+                for (site in items) {
+                    row(list, site.title, shortUrl(site.url)) { load(site.url) }
+                }
+            }
+            PANEL_HISTORY -> {
+                val items = store.recent(30)
+                if (items.isEmpty()) row(list, "السجل فاضي", "") { closePanel() }
+                for (site in items) {
+                    row(list, site.title, shortUrl(site.url)) { load(site.url) }
+                }
+            }
+            PANEL_DOWNLOADS -> downloadRows(list)
+        }
+
+        scroll.addView(list)
+        box.addView(scroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        root.addView(box, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        panel = box
+        if (list.childCount > 1) list.getChildAt(1).requestFocus()
+    }
+
+    private fun panelTitle(kind: Int): String = when (kind) {
+        PANEL_BOOKMARKS -> "المفضلة"
+        PANEL_HISTORY -> "السجل"
+        PANEL_DOWNLOADS -> "التحميلات"
+        else -> "القائمة"
+    }
+
+    private fun row(parent: LinearLayout, label: String, sub: String, onClick: () -> Unit) {
+        val item = TextView(this)
+        item.text = if (sub.isBlank()) label else label + "\n" + sub
+        item.setTextColor(Color.WHITE)
+        item.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
+        item.setPadding(dp(20), dp(14), dp(20), dp(14))
+        item.isFocusable = true
+        item.isClickable = true
+        item.setBackgroundColor(0xFF141A23.toInt())
+        item.setOnClickListener { onClick() }
+        item.setOnFocusChangeListener { v, hasFocus ->
+            v.setBackgroundColor(if (hasFocus) 0xFF2F6FEB.toInt() else 0xFF141A23.toInt())
+        }
+        val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        params.bottomMargin = dp(8)
+        parent.addView(item, params)
+    }
+
+    private fun closePanel() {
+        val view = panel ?: return
+        root.removeView(view)
+        panel = null
+        web.requestFocus()
+    }
+
+    // endregion
+
+    // region downloads
+
+    private fun startDownload(url: String, userAgent: String?, contentDisposition: String?, mimeType: String?) {
+        if (url.startsWith("blob:") || url.startsWith("data:")) {
+            showStatus("التحميل من الرابط ده مش مدعوم. جرّب زرار التحميل في الصفحة نفسه.", false)
+            return
+        }
+        val name = URLUtil.guessFileName(url, contentDisposition, mimeType)
+        val request = DownloadManager.Request(Uri.parse(url))
+        request.setTitle(name)
+        request.setDescription("Mas Browser")
+        request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+        request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "Mas Browser/" + name)
+        request.setAllowedOverMetered(true)
+        request.setAllowedOverRoaming(true)
+        if (!mimeType.isNullOrBlank()) request.setMimeType(mimeType)
+        val cookie = CookieManager.getInstance().getCookie(url)
+        if (!cookie.isNullOrBlank()) request.addRequestHeader("Cookie", cookie)
+        if (!userAgent.isNullOrBlank()) request.addRequestHeader("User-Agent", userAgent)
+        if (currentUrl.startsWith("http")) request.addRequestHeader("Referer", currentUrl)
+        try {
+            val manager = getSystemService(DownloadManager::class.java)
+            downloadId = manager.enqueue(request)
+            downloadName = name
+            showStatus("بدأ التحميل: " + name, true)
+            watchDownload()
+        } catch (t: Throwable) {
+            showStatus("التحميل فشل: " + (t.message ?: "خطأ"), false)
+        }
+    }
+
+    private fun watchDownload() {
+        val id = downloadId
+        if (id < 0) return
+        val manager = getSystemService(DownloadManager::class.java)
+        val cursor = manager.query(DownloadManager.Query().setFilterById(id))
+        cursor.use { c ->
+            if (!c.moveToFirst()) return
+            val status = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+            val done = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+            val total = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+            val percent = if (total > 0) (done * 100 / total).toInt() else 0
+            when (status) {
+                DownloadManager.STATUS_RUNNING, DownloadManager.STATUS_PENDING -> {
+                    showStatus("⬇ " + downloadName + " · " + percent + "%", true)
+                    main.postDelayed({ watchDownload() }, 900)
+                }
+                DownloadManager.STATUS_SUCCESSFUL -> {
+                    downloadId = -1
+                    showStatus("خلص التحميل في مجلد Download/Mas Browser: " + downloadName, false)
+                }
+                DownloadManager.STATUS_FAILED -> {
+                    val reason = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
+                    downloadId = -1
+                    showStatus("التحميل فشل (كود " + reason + ")", false)
+                }
+            }
+        }
+    }
+
+    private fun downloadRows(list: LinearLayout) {
+        val manager = getSystemService(DownloadManager::class.java)
+        val cursor = manager.query(DownloadManager.Query().setSortingOrder(DownloadManager.Query.ORDER_DESCENDING))
+        var shown = 0
+        cursor.use { c ->
+            while (c.moveToNext() && shown < 20) {
+                val name = c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE)) ?: "ملف"
+                val status = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                val label = when (status) {
+                    DownloadManager.STATUS_SUCCESSFUL -> "خلص · Download/Mas Browser"
+                    DownloadManager.STATUS_RUNNING -> "بينزل…"
+                    DownloadManager.STATUS_PENDING -> "في الانتظار"
+                    else -> "فشل"
+                }
+                row(list, name, label) { showStatus("المكان: Download/Mas Browser/" + name, false); closePanel() }
+                shown++
+            }
+        }
+        if (shown == 0) row(list, "مفيش تحميلات لسه", "") { closePanel() }
+    }
+
+    // endregion
+
+    // region phone control
+
+    private fun startControl() {
+        control?.stop()
+        val server = ControlServer(Wire.CONTROL_PORT, { store.pin() }, controlHandler)
+        server.start()
+        control = server
+        Discovery.register(this, Wire.CONTROL_PORT)
+    }
+
+    private val controlHandler = object : ControlServer.Handler {
+        override fun state(): JSONObject = stateJson()
+
+        override fun key(name: String) {
+            runOnUiThread { onRemoteKey(name) }
+        }
+
+        override fun text(value: String) {
+            runOnUiThread { setFocusedText(value) }
+        }
+
+        override fun open(url: String) {
+            runOnUiThread { load(url) }
+        }
+    }
+
+    private fun stateJson(): JSONObject {
+        if (Looper.myLooper() == Looper.getMainLooper()) return buildState()
+        var out: JSONObject? = null
+        val latch = CountDownLatch(1)
+        runOnUiThread {
+            out = buildState()
+            latch.countDown()
+        }
+        latch.await(2, TimeUnit.SECONDS)
+        return out ?: JSONObject().put("url", "").put("error", "busy")
+    }
+
+    private fun buildState(): JSONObject {
+        val json = JSONObject()
+        json.put("app", "Mas Browser")
+        json.put("version", Wire.APP_VERSION)
+        json.put("url", currentUrl)
+        json.put("title", web.title ?: "")
+        json.put("canBack", web.canGoBack())
+        json.put("pointer", pointerMode)
+        json.put("loading", progress < 100)
+        return json
+    }
+
+    private fun onRemoteKey(name: String) {
+        when (name) {
+            "up", "down", "left", "right" -> {
+                if (pointerMode) {
+                    moveCursor(name)
+                } else {
+                    val code = when (name) {
+                        "up" -> KeyEvent.KEYCODE_DPAD_UP
+                        "down" -> KeyEvent.KEYCODE_DPAD_DOWN
+                        "left" -> KeyEvent.KEYCODE_DPAD_LEFT
+                        else -> KeyEvent.KEYCODE_DPAD_RIGHT
+                    }
+                    sendKey(code)
+                }
+            }
+            "enter", "ok" -> if (pointerMode) clickCursor() else sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+            "back" -> handleBack()
+            "home" -> loadHome()
+            "refresh" -> web.reload()
+            "menu" -> showPanel(PANEL_MENU)
+            "pointer" -> togglePointer()
+            "del" -> sendKey(KeyEvent.KEYCODE_DEL)
+            "escape" -> {
+                address.clearFocus()
+                web.requestFocus()
+            }
+            else -> Log.w(TAG, "unknown key " + name)
+        }
+    }
+
+    private fun setFocusedText(value: String) {
+        if (address.hasFocus()) {
+            address.setText(value)
+            address.setSelection(address.text.length)
+            return
+        }
+        web.evaluateJavascript(Js.setText(JSONObject.quote(value))) { result ->
+            if (result != null && result.contains("nofocus")) {
+                showStatus("اضغط الأول على خانة الكتابة في الصفحة بالريموت، وبعدين اكتب من الموبايل.", false)
+            }
+        }
+    }
+
+    // endregion
+
+    // region small helpers
+
+    private fun updatePin() {
+        pinView.text = "تحكم الموبايل: " + localIp() + ":" + Wire.CONTROL_PORT + "   PIN " + store.pin()
+    }
+
+    private fun showPin(millis: Long) {
+        updatePin()
+        pinView.visibility = View.VISIBLE
+        if (millis > 0) main.postDelayed({ pinView.visibility = View.GONE }, millis)
+    }
+
+    private fun showStatus(text: String, sticky: Boolean) {
+        statusView.text = text
+        statusView.visibility = View.VISIBLE
+        main.removeCallbacks(hideStatusRunnable)
+        if (!sticky) main.postDelayed(hideStatusRunnable, 5000)
+    }
+
+    private fun hideStatus() {
+        main.removeCallbacks(hideStatusRunnable)
+        main.postDelayed(hideStatusRunnable, 1200)
+    }
+
+    private val hideStatusRunnable = Runnable { statusView.visibility = View.GONE }
+
+    private fun localIp(): String {
+        try {
+            val interfaces = NetworkInterface.getNetworkInterfaces()
+            while (interfaces.hasMoreElements()) {
+                val network = interfaces.nextElement()
+                if (!network.isUp || network.isLoopback) continue
+                val addresses = network.inetAddresses
+                while (addresses.hasMoreElements()) {
+                    val address = addresses.nextElement()
+                    if (address is Inet4Address && !address.isLoopbackAddress && address.isSiteLocalAddress) {
+                        return address.hostAddress ?: ""
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "no local ip", t)
+        }
+        return "?"
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    // endregion
+
+    private companion object {
+        const val TAG = "MasBrowserTv"
+        const val PANEL_MENU = 0
+        const val PANEL_BOOKMARKS = 1
+        const val PANEL_HISTORY = 2
+        const val PANEL_DOWNLOADS = 3
+        const val DESKTOP_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36 MasBrowser/0.1"
+    }
+}
