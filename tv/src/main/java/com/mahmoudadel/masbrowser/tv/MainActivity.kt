@@ -124,7 +124,7 @@ class MainActivity : Activity() {
         val addressParams = LinearLayout.LayoutParams(0, dp(44), 1f)
         bar.addView(address, addressParams)
 
-        bar.addView(chip("★") { showPanel(PANEL_BOOKMARKS) })
+        bar.addView(chip("★") { toggleBookmarkHere() })
         bar.addView(chip("⬇") { showPanel(PANEL_DOWNLOADS) })
         bar.addView(chip("☰") { showPanel(PANEL_MENU) })
 
@@ -634,6 +634,15 @@ class MainActivity : Activity() {
         val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         params.bottomMargin = dp(8)
         parent.addView(item, params)
+    }
+
+    private fun toggleBookmarkHere() {
+        if (currentUrl.isEmpty() || currentUrl == Wire.HOME_URL) {
+            showStatus("افتح موقع الأول وبعدين احفظه بالمفتاح ★", false)
+            return
+        }
+        val added = store.toggleBookmark(currentUrl, web.title ?: currentUrl)
+        showStatus(if (added) "اتحفظ في المفضلة ★" else "اتشال من المفضلة", false)
     }
 
     private fun closePanel() {
