@@ -257,15 +257,8 @@ class MainActivity : Activity() {
         ipField = field("192.168.1.222", 0)
         ipColumn.addView(ipField, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-        val portColumn = LinearLayout(this)
-        portColumn.orientation = LinearLayout.VERTICAL
-        portColumn.setPadding(dp(12), 0, 0, 0)
-        portColumn.addView(caption("البورت"))
-        portField = field("47820", dp(96))
-        portColumn.addView(portField, LinearLayout.LayoutParams(dp(96), ViewGroup.LayoutParams.WRAP_CONTENT))
-
+        portField = field("", dp(96))
         connectRow.addView(ipColumn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        connectRow.addView(portColumn, LinearLayout.LayoutParams(dp(108), ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(connectRow)
 
         val actions = LinearLayout(this)
@@ -471,7 +464,7 @@ class MainActivity : Activity() {
                 } else if (state.optString("error") == "blocked") {
                     status("التلفزيون فصل التحكم. من القائمة على التلفزيون: «اسمح للكل تاني»")
                 } else {
-                    status("متصل · v" + state.optString("version") + " · " + (state.optString("title").ifBlank { state.optString("url") }))
+                    status("متصل بالتلفزيون")
                 }
             }
         }
@@ -1051,7 +1044,7 @@ class MainActivity : Activity() {
                     val state = target.control("/status")
                     if (state != null && state.optString("error") != "pin") {
                         val title = state.optString("title").ifBlank { state.optString("url") }
-                        main.post { status("متصل · " + title) }
+                        main.post { status("متصل بالتلفزيون") }
                     }
                 }
             }

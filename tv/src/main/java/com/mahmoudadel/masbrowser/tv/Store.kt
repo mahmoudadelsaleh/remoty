@@ -38,6 +38,13 @@ class Store(context: Context) {
             prefs.edit().putString("search_engine", value).apply()
         }
 
+    /** Chrome slides out of the way while reading. */
+    var autoHideChrome: Boolean
+        get() = prefs.getBoolean("auto_hide_chrome", true)
+        set(value) {
+            prefs.edit().putBoolean("auto_hide_chrome", value).apply()
+        }
+
     /** The no-PIN warning is shown once, then lives in About. */
     var seenNoPin: Boolean
         get() = prefs.getBoolean("seen_no_pin", false)

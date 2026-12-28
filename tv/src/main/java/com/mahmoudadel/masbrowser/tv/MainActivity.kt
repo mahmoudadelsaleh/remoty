@@ -69,6 +69,9 @@ class MainActivity : Activity() {
     /** 25% to 400%, stepped like a desktop browser. */
     private val zoomSteps = listOf(25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 350, 400)
     private var zoomChip: TextView? = null
+    private var chromeBar: LinearLayout? = null
+    private var chromeHidden = false
+    private val hideChromeTask = Runnable { autoHideChrome() }
     private lateinit var address: EditText
     private lateinit var statusView: TextView
     private lateinit var pinView: TextView
@@ -203,6 +206,7 @@ class MainActivity : Activity() {
         bar.addView(zoomView)
         bar.addView(chip("☰") { showPanel(PANEL_MENU) })
 
+        chromeBar = bar
         column.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         tabBar = LinearLayout(this)
         tabBar.orientation = LinearLayout.HORIZONTAL
@@ -246,6 +250,7 @@ class MainActivity : Activity() {
         val diagParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         diagParams.gravity = Gravity.BOTTOM or Gravity.END
         diagParams.setMargins(0, 0, dp(16), dp(54))
+        diagView.visibility = View.GONE
         root.addView(diagView, diagParams)
 
         imageBadge = TextView(this)
@@ -602,7 +607,7 @@ class MainActivity : Activity() {
         builder.append("<div class=\"hero\"><div><h1>ابدأ من هنا</h1>")
         builder.append("<p>امسح الكود من تطبيق Mas Browser على الموبايل، وبعدها تكتب وتتنقل من الموبايل. أو افتح أي موقع من الشريط فوق.</p></div>")
         builder.append("<div><img class=\"qr\" src=\"" + Qr.dataUri(controlPayload(), 420) + "\" alt=\"QR\">")
-        builder.append("<div class=\"pin\">" + localIp() + ":" + Wire.CONTROL_PORT + "</div></div></div>")
+        builder.append("</div></div>")
         if (quick.isNotEmpty()) {
             builder.append("<div class=\"section\">روابطك السريعة</div><div class=\"grid\">")
             for (site in quick) builder.append(tile(site.title, site.url))
@@ -688,6 +693,7 @@ class MainActivity : Activity() {
             if (view === web) {
                 currentUrl = url ?: currentUrl
                 progress = 0
+                showChrome()
                 updateAddress()
             }
             renderTabBar()
@@ -1088,7 +1094,7 @@ class MainActivity : Activity() {
                     web.reload()
                     closePanel()
                 }
-                row(list, "التحكم من الشبكة", "http://" + localIp() + ":" + Wire.CONTROL_PORT + " · بدون PIN") {
+                row(list, "التحكم من الموبايل", "على نفس الواي فاي · بدون PIN") {
                     showControlInfo()
                     closePanel()
                 }
@@ -1212,6 +1218,10 @@ class MainActivity : Activity() {
                 }
                 row(list, if (store.showSuggestions) "✓ اقتراحات" else "اقتراحات", "قايمة الاقتراحات من السجل") {
                     store.showSuggestions = !store.showSuggestions
+                    showPanel(PANEL_CHROME)
+                }
+                row(list, if (store.autoHideChrome) "✓ إخفاء الشريط تلقائيًا" else "إخفاء الشريط تلقائيًا", "يختفي لما تقرأ ويرجع لما تحتاجه") {
+                    store.autoHideChrome = !store.autoHideChrome
                     showPanel(PANEL_CHROME)
                 }
                 row(list, if (store.showTabs) "✓ شريط التابات" else "شريط التابات", "إظهار أو إخفاء التابات فوق") {
@@ -1382,7 +1392,7 @@ class MainActivity : Activity() {
     private val diagTick = object : Runnable {
         override fun run() {
             if (isFinishing || isDestroyed) return
-            diagView.text = Diagnostics.line(Wire.CONTROL_PORT, control?.activeClients() ?: emptyList())
+            diagView.text = ""
             main.postDelayed(this, 1000)
         }
     }
@@ -1422,13 +1432,6 @@ class MainActivity : Activity() {
         qr.setBackgroundColor(Color.WHITE)
         column.addView(qr, LinearLayout.LayoutParams(dp(430), dp(430)))
 
-        val pin = TextView(this)
-        pin.text = localIp() + ":" + Wire.CONTROL_PORT
-        pin.setTextColor(0xFF4DA3FF.toInt())
-        pin.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
-        pin.setPadding(0, dp(16), 0, 0)
-        column.addView(pin)
-
         val hint = TextView(this)
         hint.text = "اكتب العنوان في تطبيق الموبايل أو امسح الكود"
         hint.setTextColor(0xFF8A93A3.toInt())
@@ -1464,8 +1467,8 @@ class MainActivity : Activity() {
         builder.append(".api{margin-top:18px;background:#151c26;border:1px solid #1f2a38;border-radius:12px;padding:14px 16px;color:#b9c4d4;font-size:13px;line-height:1.9;word-break:break-all}</style></head><body>")
         builder.append("<h2>Mas Browser</h2>")
         builder.append("<img src=\"" + uri + "\" alt=\"QR\">")
-        builder.append("<div class=\"pin\">" + host + ":" + Wire.CONTROL_PORT + "</div>")
-        builder.append("<div class=\"url\">" + host + ":" + Wire.CONTROL_PORT + "</div>")
+
+
         builder.append("<div class=\"note\">افتح تطبيق Mas Browser على الموبايل واضغط «امسح QR»، أو اكتب الـ IP والبورت يدويًا.<br><b>مفيش PIN:</b> أي جهاز على نفس الواي فاي يقدر يتحكم بالمتصفح.</div>")
         builder.append("<div class=\"api\"><b>تقدر تتحكم من أي متصفح:</b><br>")
         builder.append("/status<br>")
@@ -1671,6 +1674,72 @@ class MainActivity : Activity() {
         updateZoomChip()
         showStatus("رجع تكبير الموقع للافتراضي", false)
         showPanel(PANEL_ZOOM)
+    }
+
+    /** Chrome slides away while he reads, and comes back when he reaches for it. */
+    private fun touchChrome() {
+        if (chromeHidden) {
+            showChrome()
+            return
+        }
+        main.removeCallbacks(hideChromeTask)
+        if (store.autoHideChrome) main.postDelayed(hideChromeTask, 2500)
+    }
+
+    private fun autoHideChrome() {
+        if (!store.autoHideChrome || chromeHidden) return
+        if (panel != null || dialog != null || qrOverlay != null || fullscreenView != null) return
+        if (currentUrl == Wire.HOME_URL) return
+        if (this::address.isInitialized && address.hasFocus()) return
+        web.evaluateJavascript("(function(){return Math.round(window.scrollY||0);})()") { result ->
+            val scrolled = result?.trim()?.trim('"')?.toIntOrNull() ?: 0
+            if (scrolled > 40) hideChrome()
+        }
+    }
+
+    private fun hideChrome() {
+        if (chromeHidden) return
+        val bar = chromeBar ?: return
+        if (panel != null || dialog != null) return
+        chromeHidden = true
+        for (view in listOf(bar, tabBar)) {
+            view.animate().translationY(-(view.height + dp(8)).toFloat()).alpha(0f).setDuration(220).withEndAction {
+                if (chromeHidden) view.visibility = View.GONE
+            }.start()
+        }
+    }
+
+    private fun showChrome() {
+        main.removeCallbacks(hideChromeTask)
+        if (!chromeHidden) return
+        chromeHidden = false
+        val bar = chromeBar ?: return
+        for (view in listOf(bar, tabBar)) {
+            view.visibility = View.VISIBLE
+            view.alpha = 0f
+            view.translationY = -(view.height + dp(8)).toFloat()
+            view.animate().translationY(0f).alpha(1f).setDuration(200).start()
+        }
+        if (store.autoHideChrome) main.postDelayed(hideChromeTask, 2500)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_MENU -> {
+                    if (chromeHidden) showChrome() else hideChrome()
+                    return true
+                }
+                KeyEvent.KEYCODE_BACK -> {
+                    if (chromeHidden) {
+                        showChrome()
+                        return true
+                    }
+                }
+                else -> touchChrome()
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     private fun chromeScaleLabel(): String = when (store.chromeScale) {
@@ -1882,7 +1951,7 @@ class MainActivity : Activity() {
 
         val received = Transfers.received(this)
         if (received.isEmpty()) {
-            row(list, "مفيش ملفات وصلت لسه", "من الموبايل: إرسال ملف للتلفزيون · البورت " + Transfers.UPLOAD_PORT) { closePanel() }
+            row(list, "مفيش ملفات وصلت لسه", "من الموبايل: إرسال ملف للتلفزيون") { closePanel() }
         } else {
             sectionLabel(list, "ملفات وصلت من الموبايل")
             for (file in received.take(12)) fileCard(list, file)
@@ -2408,8 +2477,7 @@ class MainActivity : Activity() {
     // region small helpers
 
     private fun updateControlInfo() {
-        pinView.text = "تحكم الموبايل: http://" + localIp() + ":" + Wire.CONTROL_PORT +
-            "\nأي جهاز على نفس الواي فاي يقدر يتحكم بالمتصفح — مفيش PIN"
+        pinView.text = "أي جهاز على نفس الواي فاي يقدر يتحكم بالمتصفح — مفيش PIN"
     }
 
     private fun showControlInfo() {
