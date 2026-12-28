@@ -141,6 +141,7 @@ class MainActivity : Activity() {
             strip.addView(pill, params)
             pills.add(pill)
         }
+        makeStripDraggable(strip)
         root.addView(strip)
 
         pager = HorizontalScrollView(this)
@@ -151,9 +152,12 @@ class MainActivity : Activity() {
         pager.addView(pagerContent, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT)
         root.addView(pager, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        pagerContent.addView(page(controlPage()))
-        pagerContent.addView(page(quickPage()))
+        // Pages run left to right with the first tab at the right end, so a drag to the right
+        // always brings in the tab that sits visually to its left.
+        pagerContent.layoutDirection = View.LAYOUT_DIRECTION_LTR
         pagerContent.addView(page(filesPage()))
+        pagerContent.addView(page(quickPage()))
+        pagerContent.addView(page(controlPage()))
 
         pager.post { sizePages() }
         pager.setOnTouchListener { _, event ->
@@ -186,13 +190,19 @@ class MainActivity : Activity() {
 
     private fun settle() {
         if (pageWidth <= 0) return
-        goToPage(Math.round(pager.scrollX.toFloat() / pageWidth), true)
+        val slot = Math.round(pager.scrollX.toFloat() / pageWidth)
+        goToPage(slotToTab(slot), true)
     }
+
+    private fun slotToTab(slot: Int): Int = (pageTitles.size - 1 - slot).coerceIn(0, pageTitles.size - 1)
+
+    private fun tabToSlot(tab: Int): Int = pageTitles.size - 1 - tab
 
     private fun goToPage(index: Int, smooth: Boolean) {
         currentPage = index.coerceIn(0, pageTitles.size - 1)
         if (pageWidth > 0) {
-            if (smooth) pager.smoothScrollTo(currentPage * pageWidth, 0) else pager.scrollTo(currentPage * pageWidth, 0)
+            val target = tabToSlot(currentPage) * pageWidth
+            if (smooth) pager.smoothScrollTo(target, 0) else pager.scrollTo(target, 0)
         }
         paintPills()
         if (currentPage == 1) refreshQuickPage()
@@ -200,11 +210,63 @@ class MainActivity : Activity() {
 
     private fun followScroll(scrollX: Int) {
         if (pageWidth <= 0) return
-        val page = Math.round(scrollX.toFloat() / pageWidth).coerceIn(0, pageTitles.size - 1)
-        if (page != currentPage) {
-            currentPage = page
+        val tab = slotToTab(Math.round(scrollX.toFloat() / pageWidth))
+        if (tab != currentPage) {
+            currentPage = tab
             paintPills()
             if (currentPage == 1) refreshQuickPage()
+        }
+    }
+
+    /**
+     * Dragging on the tab strip itself: a pull to the right brings the tab that sits on the
+     * left, a pull to the left brings the one on the right, and it snaps as the finger lifts.
+     */
+    private fun makeStripDraggable(strip: LinearLayout) {
+        var downX = 0f
+        var lastX = 0f
+        var dragged = 0f
+        strip.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.x
+                    lastX = event.x
+                    dragged = 0f
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    dragged += event.x - lastX
+                    lastX = event.x
+                    val step = dp(48).toFloat()
+                    var used = false
+                    while (dragged > step) {
+                        dragged -= step
+                        used = true
+                        if (currentPage < pageTitles.size - 1) goToPage(currentPage + 1, true)
+                    }
+                    while (dragged < -step) {
+                        dragged += step
+                        used = true
+                        if (currentPage > 0) goToPage(currentPage - 1, true)
+                    }
+                    used || Math.abs(event.x - downX) > dp(8)
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (Math.abs(event.x - downX) <= dp(8)) {
+                        // A plain tap on a pill: jump to that tab.
+                        for (i in 0 until strip.childCount) {
+                            val pill = strip.getChildAt(i)
+                            if (event.x >= pill.left && event.x <= pill.right) {
+                                goToPage(i, true)
+                                break
+                            }
+                        }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> true
+                else -> false
+            }
         }
     }
 

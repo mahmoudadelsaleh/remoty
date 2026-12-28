@@ -33,6 +33,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -804,8 +805,11 @@ class MainActivity : Activity() {
         sheetTitle = title
 
         val strip = tabStrip(kind)
-        strip.setPadding(0, 0, 0, dp(16))
-        column.addView(strip)
+        val stripScroll = HorizontalScrollView(this)
+        stripScroll.isHorizontalScrollBarEnabled = false
+        stripScroll.setPadding(0, 0, 0, dp(16))
+        stripScroll.addView(strip)
+        column.addView(stripScroll)
 
         val scroll = ScrollView(this)
         val list = LinearLayout(this)
