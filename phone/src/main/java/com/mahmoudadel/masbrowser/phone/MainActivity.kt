@@ -108,10 +108,23 @@ class MainActivity : Activity() {
 
         val connectRow = LinearLayout(this)
         connectRow.orientation = LinearLayout.HORIZONTAL
-        ipField = field("IP التلفزيون", 0)
-        portField = field("البورت", dp(96))
-        connectRow.addView(ipField, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        connectRow.addView(portField, LinearLayout.LayoutParams(dp(96), ViewGroup.LayoutParams.WRAP_CONTENT))
+        connectRow.setPadding(0, 0, 0, dp(4))
+
+        val ipColumn = LinearLayout(this)
+        ipColumn.orientation = LinearLayout.VERTICAL
+        ipColumn.addView(caption("IP التلفزيون"))
+        ipField = field("192.168.1.222", 0)
+        ipColumn.addView(ipField, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        val portColumn = LinearLayout(this)
+        portColumn.orientation = LinearLayout.VERTICAL
+        portColumn.setPadding(dp(12), 0, 0, 0)
+        portColumn.addView(caption("البورت"))
+        portField = field("47820", dp(96))
+        portColumn.addView(portField, LinearLayout.LayoutParams(dp(96), ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        connectRow.addView(ipColumn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        connectRow.addView(portColumn, LinearLayout.LayoutParams(dp(108), ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(connectRow)
 
         val actions = LinearLayout(this)
@@ -217,6 +230,15 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this)
         scroll.addView(root)
         setContentView(scroll)
+    }
+
+    private fun caption(text: String): TextView {
+        val view = TextView(this)
+        view.text = text
+        view.setTextColor(Design.TEXT_DIM)
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        view.setPadding(dp(4), 0, dp(4), dp(4))
+        return view
     }
 
     private fun field(hint: String, width: Int): EditText {

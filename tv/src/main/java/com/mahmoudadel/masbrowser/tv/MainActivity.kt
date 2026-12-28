@@ -1176,13 +1176,13 @@ class MainActivity : Activity() {
         val view = TextView(this)
         view.text = label
         view.setTextColor(color)
-        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
         view.gravity = Gravity.CENTER
         view.isClickable = true
         view.setOnClickListener { onClick() }
         Design.focusable(view, this, Design.SURFACE_HIGH, Design.ACCENT_DEEP, Design.RADIUS_CARD)
-        val params = LinearLayout.LayoutParams(dp(52), dp(46))
-        params.marginEnd = dp(6)
+        val params = LinearLayout.LayoutParams(dp(74), dp(60))
+        params.marginEnd = dp(14)
         view.layoutParams = params
         return view
     }
