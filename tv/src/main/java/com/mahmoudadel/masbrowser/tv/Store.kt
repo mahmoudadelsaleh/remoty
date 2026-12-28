@@ -24,6 +24,27 @@ class Store(context: Context) {
             prefs.edit().putBoolean("desktop_ua", value).apply()
         }
 
+    /** Empty means the built-in tile page. */
+    var homeUrl: String
+        get() = prefs.getString("home_url", "") ?: ""
+        set(value) {
+            prefs.edit().putString("home_url", value).apply()
+        }
+
+    /** google | bing | duck | youtube */
+    var searchEngine: String
+        get() = prefs.getString("search_engine", "google") ?: "google"
+        set(value) {
+            prefs.edit().putString("search_engine", value).apply()
+        }
+
+    /** Text zoom for pages, in percent. */
+    var textZoom: Int
+        get() = prefs.getInt("text_zoom", 100)
+        set(value) {
+            prefs.edit().putInt("text_zoom", value).apply()
+        }
+
     // region visits
 
     private fun sitesObject(): JSONObject = try {

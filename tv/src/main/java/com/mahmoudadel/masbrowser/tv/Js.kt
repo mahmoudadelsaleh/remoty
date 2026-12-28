@@ -76,4 +76,26 @@ object Js {
   return 'ok';
 })($quoted)
 """.trimIndent()
+
+    /** Enter inside a field: send the form the field belongs to, or fire a real Enter key. */
+    val SUBMIT: String = """
+(function(){
+  var el=document.activeElement;
+  if(!el||el===document.body||el===document.documentElement){return 'nofocus';}
+  try{
+    var form=el.form||(el.closest?el.closest('form'):null);
+    if(form){
+      if(form.requestSubmit){form.requestSubmit();return 'submitted';}
+      var btn=form.querySelector('button[type=submit],input[type=submit]');
+      if(btn){btn.click();return 'clicked';}
+      form.submit();return 'native';
+    }
+    var key={bubbles:true,cancelable:true,key:'Enter',code:'Enter',keyCode:13,which:13};
+    el.dispatchEvent(new KeyboardEvent('keydown',key));
+    el.dispatchEvent(new KeyboardEvent('keypress',key));
+    el.dispatchEvent(new KeyboardEvent('keyup',key));
+    return 'key';
+  }catch(e){return 'fail';}
+})()
+""".trimIndent()
 }

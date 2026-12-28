@@ -57,6 +57,14 @@ class MainActivity : Activity() {
     private lateinit var root: FrameLayout
     private lateinit var column: LinearLayout
     private lateinit var web: WebView
+    private lateinit var webHost: FrameLayout
+    private lateinit var tabBar: LinearLayout
+    private val tabs = ArrayList<Tab>()
+    private var activeTab = 0
+    private var tabSeq = 0
+
+    /** One tab is one WebView with its own title and address. */
+    private data class Tab(val id: Int, var web: WebView, var title: String, var url: String)
     private lateinit var address: EditText
     private lateinit var statusView: TextView
     private lateinit var pinView: TextView
@@ -128,9 +136,10 @@ class MainActivity : Activity() {
         column = LinearLayout(this)
         column.orientation = LinearLayout.VERTICAL
 
-        web = WebView(this)
-        defaultUa = web.settings.userAgentString ?: ""
-        configureWeb()
+        val probe = WebView(this)
+        defaultUa = probe.settings.userAgentString ?: ""
+        probe.destroy()
+        chrome = Chrome()
 
         val bar = LinearLayout(this)
         bar.orientation = LinearLayout.HORIZONTAL
@@ -167,10 +176,26 @@ class MainActivity : Activity() {
         bar.addView(chip("بحث") { searchFromBar() })
         bar.addView(chip("★") { toggleBookmarkHere() })
         bar.addView(chip("⬇") { showPanel(PANEL_DOWNLOADS) })
+        bar.addView(chip("⟳") {
+            if (progress in 1..99) {
+                web.stopLoading()
+                showStatus("وقفت التحميل", false)
+            } else {
+                web.reload()
+            }
+        })
+        bar.addView(chip("اقتراحات") { showPanel(PANEL_SUGGEST) })
         bar.addView(chip("☰") { showPanel(PANEL_MENU) })
 
         column.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        column.addView(web, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        tabBar = LinearLayout(this)
+        tabBar.orientation = LinearLayout.HORIZONTAL
+        tabBar.gravity = Gravity.CENTER_VERTICAL
+        tabBar.setPadding(dp(10), dp(4), dp(10), dp(2))
+        column.addView(tabBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        webHost = FrameLayout(this)
+        column.addView(webHost, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         root.addView(column, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
@@ -218,6 +243,7 @@ class MainActivity : Activity() {
         root.addView(imageBadge, badgeParams)
 
         setContentView(root)
+        openTab(store.homeUrl.ifBlank { Wire.HOME_URL }, true)
         updateControlInfo()
         updateImageBadge()
     }
@@ -240,11 +266,11 @@ class MainActivity : Activity() {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun configureWeb() {
-        web.setBackgroundColor(Color.BLACK)
-        web.isFocusable = true
-        web.isFocusableInTouchMode = true
-        web.settings.apply {
+    private fun configureWeb(view: WebView) {
+        view.setBackgroundColor(Color.BLACK)
+        view.isFocusable = true
+        view.isFocusableInTouchMode = true
+        view.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
             databaseEnabled = true
@@ -263,15 +289,111 @@ class MainActivity : Activity() {
             userAgentString = if (store.desktopUa) DESKTOP_UA else defaultUa
         }
         CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
-        web.addJavascriptInterface(HomeBridge(), "MasHome")
-        web.webViewClient = Client()
-        chrome = Chrome()
-        web.webChromeClient = chrome
-        web.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+        CookieManager.getInstance().setAcceptThirdPartyCookies(view, true)
+        view.addJavascriptInterface(HomeBridge(), "MasHome")
+        view.webViewClient = Client()
+        view.webChromeClient = chrome
+        view.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
             startDownload(url, userAgent, contentDisposition, mimeType)
         }
+        view.settings.textZoom = store.textZoom
+    }
+
+    // region tabs
+
+    private fun tabOf(view: WebView?): Tab? = tabs.firstOrNull { it.web === view }
+
+    private fun openTab(url: String, switchTo: Boolean): Tab {
+        val view = WebView(this)
+        configureWeb(view)
+        val tab = Tab(tabSeq++, view, "تاب جديد", url)
+        tabs.add(tab)
+        webHost.addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        if (switchTo) {
+            selectTab(tabs.size - 1)
+            if (url == Wire.HOME_URL) loadHome() else load(url)
+        } else {
+            view.visibility = View.GONE
+            if (url != Wire.HOME_URL) view.loadUrl(url)
+        }
+        renderTabBar()
+        return tab
+    }
+
+    private fun selectTab(index: Int) {
+        if (index !in tabs.indices) return
+        activeTab = index
+        tabs.forEachIndexed { i, tab -> tab.web.visibility = if (i == index) View.VISIBLE else View.GONE }
+        web = tabs[index].web
+        currentUrl = tabs[index].url
+        updateAddress()
         web.requestFocus()
+        renderTabBar()
+    }
+
+    private fun closeTab(index: Int) {
+        if (index !in tabs.indices) return
+        val tab = tabs.removeAt(index)
+        webHost.removeView(tab.web)
+        try {
+            tab.web.destroy()
+        } catch (t: Throwable) {
+        }
+        if (tabs.isEmpty()) {
+            openTab(Wire.HOME_URL, true)
+            return
+        }
+        selectTab(index.coerceAtMost(tabs.size - 1))
+    }
+
+    private fun renderTabBar() {
+        if (!this::tabBar.isInitialized) return
+        tabBar.removeAllViews()
+        tabs.forEachIndexed { index, tab ->
+            val label = tab.title.ifBlank { shortUrl(tab.url) }
+            val pill = TextView(this)
+            pill.text = if (label.length > 20) label.take(19) + "…" else label
+            pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            pill.gravity = Gravity.CENTER
+            pill.isClickable = true
+            pill.setPadding(dp(16), dp(6), dp(16), dp(6))
+            pill.setOnClickListener { selectTab(index) }
+            if (index == activeTab) {
+                pill.setTextColor(Color.WHITE)
+                pill.background = Design.surface(this, Design.ACCENT_DEEP, Design.RADIUS_PILL, Design.ACCENT)
+            } else {
+                pill.setTextColor(Design.TEXT_DIM)
+                Design.focusable(pill, this, Design.SURFACE, Design.SURFACE_HIGH, Design.RADIUS_PILL)
+            }
+            val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36))
+            params.marginEnd = dp(6)
+            tabBar.addView(pill, params)
+        }
+        val add = TextView(this)
+        add.text = "＋"
+        add.setTextColor(Design.ACCENT)
+        add.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+        add.gravity = Gravity.CENTER
+        add.isClickable = true
+        add.setPadding(dp(14), dp(4), dp(14), dp(4))
+        Design.focusable(add, this, Design.SURFACE, Design.SURFACE_HIGH, Design.RADIUS_PILL)
+        add.setOnClickListener { openTab(store.homeUrl.ifBlank { Wire.HOME_URL }, true) }
+        val addParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36))
+        addParams.marginEnd = dp(6)
+        tabBar.addView(add, addParams)
+
+        if (tabs.size > 1) {
+            val close = TextView(this)
+            close.text = "✕"
+            close.setTextColor(Design.DANGER)
+            close.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            close.gravity = Gravity.CENTER
+            close.isClickable = true
+            close.setPadding(dp(14), dp(4), dp(14), dp(4))
+            Design.focusable(close, this, Design.SURFACE, Design.SURFACE_HIGH, Design.RADIUS_PILL)
+            close.setOnClickListener { closeTab(activeTab) }
+            tabBar.addView(close, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)))
+        }
     }
 
     // endregion
@@ -300,7 +422,12 @@ class MainActivity : Activity() {
         return searchUrl(text)
     }
 
-    private fun searchUrl(text: String): String = "https://www.google.com/search?q=" + Uri.encode(text)
+    private fun searchUrl(text: String): String = when (store.searchEngine) {
+        "bing" -> "https://www.bing.com/search?q=" + Uri.encode(text)
+        "duck" -> "https://duckduckgo.com/?q=" + Uri.encode(text)
+        "youtube" -> "https://www.youtube.com/results?search_query=" + Uri.encode(text)
+        else -> "https://www.google.com/search?q=" + Uri.encode(text)
+    }
 
     private fun looksLikeAddress(text: String): Boolean {
         if (text.contains(" ")) return false
@@ -343,6 +470,11 @@ class MainActivity : Activity() {
     private fun currentUrlLabel(): String = if (currentUrl == Wire.HOME_URL) "افتح موقع الأول" else shortUrl(currentUrl)
 
     private fun loadHome() {
+        val custom = store.homeUrl
+        if (custom.isNotBlank()) {
+            load(custom)
+            return
+        }
         currentUrl = Wire.HOME_URL
         address.setText("")
         web.loadDataWithBaseURL(Wire.HOME_URL, homeHtml(), "text/html", "UTF-8", null)
@@ -492,23 +624,38 @@ class MainActivity : Activity() {
         }
 
         override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
-            currentUrl = url ?: currentUrl
-            progress = 0
-            updateAddress()
+            val tab = tabOf(view)
+            if (tab != null) tab.url = url ?: tab.url
+            if (view === web) {
+                currentUrl = url ?: currentUrl
+                progress = 0
+                updateAddress()
+            }
+            renderTabBar()
         }
 
         override fun onPageFinished(view: WebView?, url: String?) {
-            currentUrl = url ?: currentUrl
-            progress = 100
-            updateAddress()
-            store.visit(currentUrl, view?.title ?: "")
-            if (pointerMode) installCursor()
-            hideStatus()
+            val tab = tabOf(view)
+            if (tab != null) {
+                tab.url = url ?: tab.url
+                val title = view?.title
+                if (!title.isNullOrBlank()) tab.title = title
+            }
+            if (view === web) {
+                currentUrl = url ?: currentUrl
+                progress = 100
+                updateAddress()
+                store.visit(currentUrl, view?.title ?: "")
+                if (pointerMode) installCursor()
+                hideStatus()
+            }
+            renderTabBar()
         }
 
         override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
-            if (request?.isForMainFrame == true) {
+            if (request?.isForMainFrame == true && view === web) {
                 showStatus("مش قادر أفتح الصفحة. جرّب موقع تاني أو اتأكد من النت.", false)
+                web.loadDataWithBaseURL(null, errorPage(request.url.toString(), error?.description?.toString() ?: ""), "text/html", "UTF-8", null)
             }
         }
     }
@@ -581,8 +728,15 @@ class MainActivity : Activity() {
 
     private inner class Chrome : WebChromeClient() {
         override fun onProgressChanged(view: WebView?, newProgress: Int) {
+            if (view !== web) return
             progress = newProgress
             if (newProgress in 1..99) showStatus("جاري التحميل… " + newProgress + "%", true)
+        }
+
+        override fun onReceivedTitle(view: WebView?, title: String?) {
+            val tab = tabOf(view) ?: return
+            if (!title.isNullOrBlank()) tab.title = title
+            renderTabBar()
         }
 
         override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
@@ -602,26 +756,30 @@ class MainActivity : Activity() {
 
         override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message?): Boolean {
             val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-            val temp = WebView(this@MainActivity)
-            temp.webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(v: WebView?, request: WebResourceRequest?): Boolean {
-                    val url = request?.url?.toString()
-                    if (url != null) load(url)
-                    v?.destroy()
-                    return true
-                }
-
-                @Deprecated("Deprecated in Java")
-                override fun shouldOverrideUrlLoading(v: WebView?, url: String?): Boolean {
-                    if (url != null) load(url)
-                    v?.destroy()
-                    return true
-                }
-            }
-            transport.webView = temp
+            val tab = openTab("about:blank", true)
+            transport.webView = tab.web
             resultMsg.sendToTarget()
             return true
         }
+    }
+
+    /** The page shown when a site cannot be reached, in Arabic and with a way back. */
+    private fun errorPage(url: String, detail: String): String {
+        val safeUrl = escapeHtml(url)
+        val safeDetail = escapeHtml(detail)
+        return "<!doctype html><html dir=\"rtl\" lang=\"ar\"><head><meta charset=\"utf-8\"><style>" +
+            "body{margin:0;background:#0A0E14;color:#EEF3F9;font-family:system-ui,sans-serif;display:flex;" +
+            "align-items:center;justify-content:center;height:100vh;text-align:center}" +
+            ".card{max-width:720px;padding:40px;border:1px solid #24303F;border-radius:20px;background:#131A24}" +
+            "h1{font-size:30px;margin:0 0 12px}p{color:#93A1B5;font-size:18px;line-height:1.7;margin:0 0 10px}" +
+            ".u{color:#4DA3FF;font-size:15px;word-break:break-all}" +
+            "button{margin-top:22px;padding:14px 26px;border-radius:14px;border:1px solid #4DA3FF;background:#2F6FEB;" +
+            "color:#fff;font-size:18px}" +
+            "</style></head><body><div class=\"card\"><h1>الصفحة مش فاتحة</h1>" +
+            "<p>مفيش اتصال بالموقع ده. اتأكد من الإنترنت أو جرّب تاني.</p>" +
+            "<div class=\"u\">" + safeUrl + "</div>" +
+            (if (safeDetail.isBlank()) "" else "<p>" + safeDetail + "</p>") +
+            "<button onclick=\"location.href='" + Wire.HOME_URL + "'\">الرئيسية</button></div></body></html>"
     }
 
     private inner class HomeBridge {
@@ -874,6 +1032,19 @@ class MainActivity : Activity() {
                         showStatus("سمحت للكل تاني", false)
                     }
                 }
+                row(list, "الصفحة الرئيسية", if (store.homeUrl.isBlank()) "صفحة المواقع الافتراضية" else shortUrl(store.homeUrl)) {
+                    editDialog("الصفحة الرئيسية", "", store.homeUrl) { _, url ->
+                        store.homeUrl = Digits.latin(url).trim()
+                        showStatus("اتحفظت الصفحة الرئيسية", false)
+                        showPanel(PANEL_MENU)
+                    }
+                }
+                row(list, "محرك البحث: " + searchEngineLabel(), "بيستخدمه الشريط لما تكتب كلام مش رابط") {
+                    cycleSearchEngine()
+                }
+                row(list, "حجم الخط: " + store.textZoom + "%", "يكبر أو يصغر نص المواقع") { cycleTextZoom() }
+                row(list, "بحث داخل الصفحة", "دوّر على كلمة في الصفحة اللي مفتوحة") { findInPage() }
+                row(list, "مسح الكوكيز والبيانات", "بيمسح تسجيل الدخول والكاش — التطبيق يفضل زي ما هو") { confirmClearData() }
                 row(list, "حول التطبيق", "محمود عادل · الإصدار " + Wire.APP_VERSION) { showAbout() }
                 row(list, "خروج من التطبيق", "بيقفل المتصفح — بس بعد تأكيد") { confirmExit() }
             }
@@ -947,6 +1118,18 @@ class MainActivity : Activity() {
                     row(list, site.title, shortUrl(site.url)) { load(site.url) }
                 }
             }
+            PANEL_SUGGEST -> {
+                val typed = address.text.toString().trim()
+                val matches = store.recent(40).filter {
+                    typed.isEmpty() || it.url.contains(typed, true) || it.title.contains(typed, true)
+                }.take(14)
+                if (matches.isEmpty()) {
+                    row(list, "مفيش اقتراحات لسه", "اكتب حاجة في الشريط أو افتح مواقع وارجع هنا") { closePanel() }
+                }
+                for (site in matches) {
+                    row(list, site.title.ifBlank { shortUrl(site.url) }, shortUrl(site.url)) { load(site.url) }
+                }
+            }
             PANEL_FILES -> filesTab(list)
         }
 
@@ -961,6 +1144,7 @@ class MainActivity : Activity() {
         PANEL_QUICK -> "روابط سريعة"
         PANEL_IMAGES -> "جودة الصور"
         PANEL_CONTROL -> "تحكم في التصفح"
+        PANEL_SUGGEST -> "اقتراحات"
         PANEL_FILES -> "الملفات"
         else -> "القائمة"
     }
@@ -1323,6 +1507,112 @@ class MainActivity : Activity() {
         root.removeView(view)
         dialog = null
         web.requestFocus()
+    }
+
+    private fun searchEngineLabel(): String = when (store.searchEngine) {
+        "bing" -> "بينج"
+        "duck" -> "DuckDuckGo"
+        "youtube" -> "يوتيوب"
+        else -> "جوجل"
+    }
+
+    private fun cycleSearchEngine() {
+        val order = listOf("google", "bing", "duck", "youtube")
+        val next = order[(order.indexOf(store.searchEngine).coerceAtLeast(0) + 1) % order.size]
+        store.searchEngine = next
+        showStatus("محرك البحث: " + searchEngineLabel(), false)
+        showPanel(PANEL_MENU)
+    }
+
+    private fun cycleTextZoom() {
+        val steps = listOf(100, 115, 130, 85)
+        val next = steps[(steps.indexOf(store.textZoom).coerceAtLeast(0) + 1) % steps.size]
+        store.textZoom = next
+        tabs.forEach { it.web.settings.textZoom = next }
+        showStatus("حجم الخط: " + next + "%", false)
+        showPanel(PANEL_MENU)
+    }
+
+    private fun findInPage() {
+        val field = EditText(this)
+        styleField(field)
+        field.hint = "الكلمة اللي بتدور عليها"
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.background = Design.surface(this, Design.SURFACE)
+        box.setPadding(dp(40), dp(26), dp(40), dp(26))
+        val heading = TextView(this)
+        heading.text = "بحث داخل الصفحة"
+        heading.setTextColor(Design.TEXT)
+        heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+        box.addView(heading)
+        box.addView(field)
+        val actions = LinearLayout(this)
+        actions.orientation = LinearLayout.HORIZONTAL
+        actions.setPadding(0, dp(14), 0, 0)
+        actions.addView(chip("دوّر") {
+            val text = field.text.toString().trim()
+            closeDialog()
+            if (text.isEmpty()) {
+                showStatus("اكتب كلمة الأول", false)
+            } else {
+                web.findAllAsync(text)
+                showStatus("بندور على: " + text, false)
+            }
+        })
+        actions.addView(chip("إلغاء") { closeDialog() })
+        box.addView(actions)
+        val overlay = FrameLayout(this)
+        overlay.setBackgroundColor(0xE6000000.toInt())
+        overlay.addView(box, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        root.addView(overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        dialog = overlay
+        field.requestFocus()
+    }
+
+    private fun confirmClearData() {
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.background = Design.surface(this, Design.SURFACE)
+        box.setPadding(dp(40), dp(26), dp(40), dp(26))
+        val heading = TextView(this)
+        heading.text = "مسح الكوكيز والبيانات؟"
+        heading.setTextColor(Design.TEXT)
+        heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+        box.addView(heading)
+        val note = TextView(this)
+        note.text = "هتخرج من كل المواقع وهيتشال الكاش. المواقع السريعة والمفضلة مش هتتأثر."
+        note.setTextColor(Design.TEXT_DIM)
+        note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+        note.setPadding(0, dp(10), 0, 0)
+        box.addView(note)
+        val actions = LinearLayout(this)
+        actions.orientation = LinearLayout.HORIZONTAL
+        actions.setPadding(0, dp(16), 0, 0)
+        actions.addView(chip("امسح") {
+            closeDialog()
+            CookieManager.getInstance().removeAllCookies(null)
+            CookieManager.getInstance().flush()
+            android.webkit.WebStorage.getInstance().deleteAllData()
+            tabs.forEach { it.web.clearCache(true); it.web.clearFormData(); it.web.clearHistory() }
+            showStatus("اتمسحت الكوكيز والبيانات", false)
+        })
+        actions.addView(chip("إلغاء") { closeDialog() })
+        box.addView(actions)
+        val overlay = FrameLayout(this)
+        overlay.setBackgroundColor(0xE6000000.toInt())
+        overlay.addView(box, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        root.addView(overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        dialog = overlay
+    }
+
+    /** Enter in a field should send the form, not just click whatever is under the cursor. */
+    private fun submitOrCenter() {
+        web.evaluateJavascript(Js.SUBMIT) { result ->
+            if (result == null || result.contains("nofocus")) {
+                sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+            }
+        }
     }
 
     private fun imageModeLabel(): String = when (imageMode) {
@@ -1915,7 +2205,7 @@ class MainActivity : Activity() {
                     sendKey(code)
                 }
             }
-            "enter", "ok" -> if (pointerMode) clickCursor() else sendKey(KeyEvent.KEYCODE_DPAD_CENTER)
+            "enter", "ok" -> if (pointerMode) clickCursor() else submitOrCenter()
             "back" -> handleBack()
             "home" -> loadHome()
             "refresh" -> web.reload()
@@ -2009,6 +2299,7 @@ class MainActivity : Activity() {
         const val PANEL_QUICK = 4
         const val PANEL_IMAGES = 5
         const val PANEL_CONTROL = 6
+        const val PANEL_SUGGEST = 7
         const val PANEL_FILES = 3
         const val MEDIUM_IMAGE_LIMIT = 500L * 1024L
         const val LIGHT_IMAGE_LIMIT = 150L * 1024L
