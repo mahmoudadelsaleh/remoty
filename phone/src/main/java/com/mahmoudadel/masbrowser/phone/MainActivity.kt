@@ -141,7 +141,6 @@ class MainActivity : Activity() {
             strip.addView(pill, params)
             pills.add(pill)
         }
-        makeStripDraggable(strip)
         root.addView(strip)
 
         pager = HorizontalScrollView(this)
@@ -163,6 +162,7 @@ class MainActivity : Activity() {
         pager.setOnTouchListener { _, event ->
             if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
                 pager.post { settle() }
+                pager.postDelayed({ settle() }, 450)
             }
             false
         }
@@ -215,58 +215,6 @@ class MainActivity : Activity() {
             currentPage = tab
             paintPills()
             if (currentPage == 1) refreshQuickPage()
-        }
-    }
-
-    /**
-     * Dragging on the tab strip itself: a pull to the right brings the tab that sits on the
-     * left, a pull to the left brings the one on the right, and it snaps as the finger lifts.
-     */
-    private fun makeStripDraggable(strip: LinearLayout) {
-        var downX = 0f
-        var lastX = 0f
-        var dragged = 0f
-        strip.setOnTouchListener { _, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = event.x
-                    lastX = event.x
-                    dragged = 0f
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    dragged += event.x - lastX
-                    lastX = event.x
-                    val step = dp(48).toFloat()
-                    var used = false
-                    while (dragged > step) {
-                        dragged -= step
-                        used = true
-                        if (currentPage < pageTitles.size - 1) goToPage(currentPage + 1, true)
-                    }
-                    while (dragged < -step) {
-                        dragged += step
-                        used = true
-                        if (currentPage > 0) goToPage(currentPage - 1, true)
-                    }
-                    used || Math.abs(event.x - downX) > dp(8)
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (Math.abs(event.x - downX) <= dp(8)) {
-                        // A plain tap on a pill: jump to that tab.
-                        for (i in 0 until strip.childCount) {
-                            val pill = strip.getChildAt(i)
-                            if (event.x >= pill.left && event.x <= pill.right) {
-                                goToPage(i, true)
-                                break
-                            }
-                        }
-                    }
-                    true
-                }
-                MotionEvent.ACTION_CANCEL -> true
-                else -> false
-            }
         }
     }
 
