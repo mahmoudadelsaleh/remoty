@@ -3,38 +3,33 @@ package com.mahmoudadel.masbrowser.phone
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
-import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
-/** The TV's little HTTP API: /state, /key, /text, /url, all behind the PIN header. */
+/**
+ * The TV's plain HTTP control API. Every call is a GET with the PIN in the query string,
+ * exactly as documented on http://ip:47820/, so there is no session and no handshake to
+ * keep alive: a dropped connection is simply a failed call that can be retried.
+ */
 class Remote(val host: String, val port: Int, val pin: String) {
 
-    fun get(path: String): JSONObject? = call("GET", path, null)
+    fun control(path: String): JSONObject? {
+        val separator = if (path.contains('?')) "&" else "?"
+        return get(path + separator + "pin=" + encode(pin))
+    }
 
-    fun post(path: String, body: JSONObject): JSONObject? = call("POST", path, body)
-
-    private fun call(method: String, path: String, body: JSONObject?): JSONObject? {
+    fun get(path: String): JSONObject? {
         val connection = try {
             URL("http://" + host + ":" + port + path).openConnection() as HttpURLConnection
         } catch (t: Throwable) {
             return null
         }
         return try {
-            connection.requestMethod = method
+            connection.requestMethod = "GET"
             connection.connectTimeout = 3000
-            connection.readTimeout = 3000
+            connection.readTimeout = 4000
             connection.setRequestProperty("X-Pin", pin)
-            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            if (body != null) {
-                val bytes = body.toString().toByteArray(Charsets.UTF_8)
-                connection.doOutput = true
-                connection.setFixedLengthStreamingMode(bytes.size)
-                val out: OutputStream = connection.outputStream
-                out.write(bytes)
-                out.flush()
-                out.close()
-            }
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val text = if (stream == null) "" else BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).readText()
@@ -43,6 +38,14 @@ class Remote(val host: String, val port: Int, val pin: String) {
             null
         } finally {
             connection.disconnect()
+        }
+    }
+
+    companion object {
+        fun encode(value: String): String = try {
+            URLEncoder.encode(value, "UTF-8")
+        } catch (t: Throwable) {
+            value
         }
     }
 }

@@ -55,6 +55,7 @@ class MainActivity : Activity() {
     private lateinit var address: EditText
     private lateinit var statusView: TextView
     private lateinit var pinView: TextView
+    private lateinit var diagView: TextView
     private lateinit var chrome: Chrome
 
     private var panel: View? = null
@@ -81,11 +82,13 @@ class MainActivity : Activity() {
             showStatus("التطبيق مش مفعّل: " + verdict.detail, false)
         }
         startControl()
+        main.post(diagTick)
         loadHome()
         showPin(15000)
     }
 
     override fun onDestroy() {
+        main.removeCallbacks(diagTick)
         control?.stop()
         Discovery.unregister()
         super.onDestroy()
@@ -164,6 +167,16 @@ class MainActivity : Activity() {
         pinParams.gravity = Gravity.BOTTOM or Gravity.END
         pinParams.setMargins(0, 0, dp(16), dp(16))
         root.addView(pinView, pinParams)
+
+        diagView = TextView(this)
+        diagView.setTextColor(0xFF7C8798.toInt())
+        diagView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        diagView.setBackgroundColor(0xCC0B0F14.toInt())
+        diagView.setPadding(dp(12), dp(6), dp(12), dp(6))
+        val diagParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        diagParams.gravity = Gravity.BOTTOM or Gravity.END
+        diagParams.setMargins(0, 0, dp(16), dp(54))
+        root.addView(diagView, diagParams)
 
         setContentView(root)
         updatePin()
@@ -832,6 +845,14 @@ class MainActivity : Activity() {
         dialog = overlay
     }
 
+    private val diagTick = object : Runnable {
+        override fun run() {
+            if (isFinishing || isDestroyed) return
+            diagView.text = Diagnostics.line(Wire.CONTROL_PORT)
+            main.postDelayed(this, 1000)
+        }
+    }
+
     private fun openIptv() {
         closePanel()
         try {
@@ -906,12 +927,20 @@ class MainActivity : Activity() {
         builder.append("h2{font-size:22px;margin:0 0 14px}img{width:250px;height:250px;background:#fff;border-radius:14px;padding:10px}")
         builder.append(".pin{font-size:34px;letter-spacing:6px;margin:16px 0 6px;color:#4da3ff}")
         builder.append(".url{color:#8a93a3;font-size:16px}")
-        builder.append(".note{margin-top:20px;color:#8a93a3;font-size:14px;line-height:1.8}</style></head><body>")
+        builder.append(".note{margin-top:20px;color:#8a93a3;font-size:14px;line-height:1.8}")
+        builder.append(".api{margin-top:18px;background:#151c26;border:1px solid #1f2a38;border-radius:12px;padding:14px 16px;color:#b9c4d4;font-size:13px;line-height:1.9;word-break:break-all}</style></head><body>")
         builder.append("<h2>Mas Browser</h2>")
         builder.append("<img src=\"" + uri + "\" alt=\"QR\">")
         builder.append("<div class=\"pin\">PIN " + pin + "</div>")
         builder.append("<div class=\"url\">" + host + ":" + Wire.CONTROL_PORT + "</div>")
         builder.append("<div class=\"note\">افتح تطبيق Mas Browser على الموبايل واضغط «امسح QR»، أو اكتب الـ IP والـ PIN يدويًا.</div>")
+        builder.append("<div class=\"api\"><b>تقدر تتحكم من أي متصفح:</b><br>")
+        builder.append("/status?pin=" + pin + "<br>")
+        builder.append("/key/up?pin=" + pin + " &nbsp; (up, down, left, right, enter, back, home, refresh, menu, pointer, del)<br>")
+        builder.append("/text?pin=" + pin + "&amp;v=كلام<br>")
+        builder.append("/url?pin=" + pin + "&amp;v=https://example.com<br>")
+        builder.append("/fav?pin=" + pin + "<br>")
+        builder.append("كل طلب فيه الـ PIN، مفيش جلسة، فلو الاتصال اتقطع مش مشكلة.</div>")
         builder.append("</body></html>")
         return builder.toString()
     }
@@ -1246,6 +1275,13 @@ class MainActivity : Activity() {
         return json
     }
 
+    private fun focusState(): String = when {
+        address.hasFocus() -> "address"
+        pointerMode -> "pointer"
+        web.hasFocus() -> "page"
+        else -> "none"
+    }
+
     private fun buildState(): JSONObject {
         val json = JSONObject()
         json.put("app", "Mas Browser")
@@ -1255,6 +1291,8 @@ class MainActivity : Activity() {
         json.put("canBack", web.canGoBack())
         json.put("pointer", pointerMode)
         json.put("loading", progress < 100)
+        json.put("pin", store.pin())
+        json.put("focus", focusState())
         return json
     }
 

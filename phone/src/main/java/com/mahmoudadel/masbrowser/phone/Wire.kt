@@ -4,5 +4,5 @@ package com.mahmoudadel.masbrowser.phone
 object Wire {
     const val CONTROL_PORT = 47820
     const val SERVICE_TYPE = "_masbrowser._tcp."
-    const val APP_VERSION = "0.1.5"
+    const val APP_VERSION = "0.1.6"
 }

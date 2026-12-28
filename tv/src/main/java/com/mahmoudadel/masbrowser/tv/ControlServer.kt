@@ -1,7 +1,5 @@
 package com.mahmoudadel.masbrowser.tv
 
-import java.util.Locale
-
 import android.util.Log
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -9,10 +7,23 @@ import java.io.InputStreamReader
 import java.io.OutputStream
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.URLDecoder
+import java.util.Locale
 
 /**
- * The phone controller talks to this over the LAN: plain HTTP on one port, the 4 digit PIN
- * from the TV screen in the X-Pin header, JSON in and out. No pairing, no cloud.
+ * The phone (or any browser) drives the TV over plain HTTP on one port. Stateless on
+ * purpose: every request carries the PIN in the query string, there is no session and no
+ * persistent connection, so a dropped socket is never a failure.
+ *
+ *   GET /status?pin=..                  JSON: url, title, focus, pin, version
+ *   GET /key/<up|down|left|right|enter|back|home|refresh|menu|pointer|del>?pin=..
+ *   GET /text?pin=..&v=<url encoded>    types into whatever the page has focused
+ *   GET /url?pin=..&v=<url encoded>     opens a page
+ *   GET /fav?pin=..                     favourites as JSON
+ *   GET /fav/save?pin=..&old=..&t=..&u=..
+ *   GET /fav/delete?pin=..&u=..
+ *   GET /fav/move?pin=..&u=..&d=-1|1
+ *   GET /                               the pairing page with the PIN and the QR
  */
 class ControlServer(
     private val port: Int,
@@ -43,6 +54,7 @@ class ControlServer(
                 val socket = ServerSocket(port)
                 socket.reuseAddress = true
                 server = socket
+                Diagnostics.serverState = "شغال"
                 Log.i(TAG, "control server on " + port)
                 while (running) {
                     val client = try {
@@ -55,6 +67,7 @@ class ControlServer(
                     t.start()
                 }
             } catch (t: Throwable) {
+                Diagnostics.serverState = "فشل: " + (t.message ?: "مش قادر أفتح البورت")
                 Log.w(TAG, "control server failed on " + port, t)
             }
         }
@@ -66,9 +79,17 @@ class ControlServer(
         running = false
         try { server?.close() } catch (t: Throwable) {}
         server = null
+        Diagnostics.serverState = "مقفول"
     }
 
     private fun serve(socket: Socket) {
+        var path = ""
+        var code = 200
+        val from = try {
+            socket.inetAddress?.hostAddress ?: ""
+        } catch (t: Throwable) {
+            ""
+        }
         try {
             socket.soTimeout = 8000
             val input = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
@@ -78,7 +99,7 @@ class ControlServer(
             val method = parts[0].uppercase(Locale.US)
             val target = parts[1]
             var length = 0
-            var givenPin = ""
+            var headerPin = ""
             while (true) {
                 val line = input.readLine() ?: break
                 if (line.isEmpty()) break
@@ -88,91 +109,126 @@ class ControlServer(
                 val value = line.substring(colon + 1).trim()
                 when (name) {
                     "content-length" -> length = value.toIntOrNull() ?: 0
-                    "x-pin" -> givenPin = value
+                    "x-pin" -> headerPin = value
                 }
             }
             val body = readBody(input, length)
-            val path = target.substringBefore('?')
+            path = target.substringBefore('?')
+            val params = parseQuery(target.substringAfter('?', ""))
+
+            val givenPin = Digits.latin(params["pin"] ?: headerPin).trim()
+            val expectedPin = Digits.latin(pin()).trim()
+
             if (method == "GET" && (path == "/" || path == "/index.html" || path == "/qr")) {
                 sendRaw(socket, 200, "text/html; charset=utf-8", handler.page())
+                Diagnostics.record(path, 200, from)
                 return
             }
-            val queryPin = if (target.contains("pin=")) target.substringAfter("pin=").substringBefore('&') else ""
-            val effectivePin = if (givenPin.isNotEmpty()) givenPin else queryPin
+            if (path == "/ping") {
+                val response = JSONObject()
+                response.put("app", "Mas Browser")
+                response.put("version", Wire.APP_VERSION)
+                response.put("pinRequired", true)
+                send(socket, 200, response.toString())
+                Diagnostics.record(path, 200, from)
+                return
+            }
 
-            var code = 200
             val response: JSONObject
-            when {
-                method == "OPTIONS" -> {
-                    code = 204
-                    response = JSONObject()
-                }
-                path == "/ping" -> response = JSONObject().apply {
-                    put("app", "Mas Browser")
-                    put("version", Wire.APP_VERSION)
-                    put("pinRequired", true)
-                }
-                Digits.latin(effectivePin).trim() != Digits.latin(pin()).trim() -> {
-                    code = 401
-                    response = JSONObject().put("error", "pin")
-                }
-                method == "GET" && path == "/state" -> response = handler.state()
-                method == "GET" && path == "/fav" -> response = handler.favorites()
-                method == "POST" && path == "/fav/save" -> {
-                    val bodyJson = jsonOf(body)
-                    val url = bodyJson.optString("u", "")
-                    if (url.isEmpty()) {
-                        code = 400
-                        response = JSONObject().put("error", "u")
-                    } else {
-                        handler.saveFavorite(bodyJson.optString("old", ""), bodyJson.optString("t", ""), url)
+            if (givenPin != expectedPin) {
+                code = 401
+                response = JSONObject().put("error", "pin")
+            } else {
+                when {
+                    path == "/status" || path == "/state" -> response = handler.state()
+                    path.startsWith("/key/") -> {
+                        val name = path.removePrefix("/key/")
+                        if (name.isEmpty()) {
+                            code = 400
+                            response = JSONObject().put("error", "key")
+                        } else {
+                            handler.key(name)
+                            response = JSONObject().put("ok", true).put("key", name)
+                        }
+                    }
+                    path == "/text" -> {
+                        handler.text(params["v"] ?: "")
                         response = JSONObject().put("ok", true)
                     }
-                }
-                method == "POST" && path == "/fav/delete" -> {
-                    handler.removeFavorite(jsonOf(body).optString("u", ""))
-                    response = JSONObject().put("ok", true)
-                }
-                method == "POST" && path == "/fav/move" -> {
-                    val bodyJson = jsonOf(body)
-                    handler.moveFavorite(bodyJson.optString("u", ""), bodyJson.optInt("d", 0))
-                    response = JSONObject().put("ok", true)
-                }
-                method == "POST" && path == "/key" -> {
-                    val key = jsonOf(body).optString("k", "")
-                    if (key.isEmpty()) {
-                        code = 400
-                        response = JSONObject().put("error", "k")
-                    } else {
-                        handler.key(key)
+                    path == "/url" -> {
+                        val url = params["v"] ?: ""
+                        if (url.isEmpty()) {
+                            code = 400
+                            response = JSONObject().put("error", "v")
+                        } else {
+                            handler.open(url)
+                            response = JSONObject().put("ok", true)
+                        }
+                    }
+                    path == "/fav" -> response = handler.favorites()
+                    path == "/fav/save" -> {
+                        val url = params["u"] ?: ""
+                        if (url.isEmpty()) {
+                            code = 400
+                            response = JSONObject().put("error", "u")
+                        } else {
+                            handler.saveFavorite(params["old"] ?: "", params["t"] ?: "", url)
+                            response = JSONObject().put("ok", true)
+                        }
+                    }
+                    path == "/fav/delete" -> {
+                        handler.removeFavorite(params["u"] ?: "")
                         response = JSONObject().put("ok", true)
                     }
-                }
-                method == "POST" && path == "/text" -> {
-                    handler.text(jsonOf(body).optString("t", ""))
-                    response = JSONObject().put("ok", true)
-                }
-                method == "POST" && path == "/url" -> {
-                    val url = jsonOf(body).optString("u", "")
-                    if (url.isEmpty()) {
-                        code = 400
-                        response = JSONObject().put("error", "u")
-                    } else {
-                        handler.open(url)
+                    path == "/fav/move" -> {
+                        handler.moveFavorite(params["u"] ?: "", (params["d"] ?: "0").toIntOrNull() ?: 0)
                         response = JSONObject().put("ok", true)
                     }
-                }
-                else -> {
-                    code = 404
-                    response = JSONObject().put("error", "not found")
+                    method == "POST" && path == "/key" -> {
+                        val name = jsonOf(body).optString("k", "")
+                        handler.key(name)
+                        response = JSONObject().put("ok", true)
+                    }
+                    method == "POST" && path == "/text" -> {
+                        handler.text(jsonOf(body).optString("t", ""))
+                        response = JSONObject().put("ok", true)
+                    }
+                    method == "POST" && path == "/url" -> {
+                        handler.open(jsonOf(body).optString("u", ""))
+                        response = JSONObject().put("ok", true)
+                    }
+                    else -> {
+                        code = 404
+                        response = JSONObject().put("error", "not found")
+                    }
                 }
             }
             send(socket, code, response.toString())
+            Diagnostics.record(path, code, from)
         } catch (t: Throwable) {
             Log.w(TAG, "request failed", t)
+            Diagnostics.record(if (path.isEmpty()) "?" else path, 0, from)
         } finally {
             try { socket.close() } catch (t: Throwable) {}
         }
+    }
+
+    private fun parseQuery(query: String): Map<String, String> {
+        if (query.isEmpty()) return emptyMap()
+        val out = HashMap<String, String>()
+        for (pair in query.split("&")) {
+            if (pair.isEmpty()) continue
+            val key = decode(pair.substringBefore('='))
+            val value = if (pair.contains('=')) decode(pair.substringAfter('=')) else ""
+            out[key] = value
+        }
+        return out
+    }
+
+    private fun decode(value: String): String = try {
+        URLDecoder.decode(value, "UTF-8")
+    } catch (t: Throwable) {
+        value
     }
 
     private fun jsonOf(body: String): JSONObject = try {

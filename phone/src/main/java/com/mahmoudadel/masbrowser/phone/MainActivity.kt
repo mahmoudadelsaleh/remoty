@@ -46,7 +46,7 @@ class MainActivity : Activity() {
         if (target != null && !sending) {
             sending = true
             worker.execute {
-                val result = target.post("/text", JSONObject().put("t", value))
+                val result = target.control("/text?v=" + Remote.encode(value))
                 main.post { sending = false; noteResult(result, "الكتابة") }
             }
         }
@@ -268,14 +268,14 @@ class MainActivity : Activity() {
         remote = target
         prefs.edit().putString("ip", ip).putString("port", port.toString()).putString("pin", pin).apply()
         worker.execute {
-            val state = target.get("/state")
+            val state = target.control("/status")
             main.post {
                 if (state == null) {
                     status("مش لاقي التلفزيون على " + ip + ":" + port)
                 } else if (state.optString("error") == "pin") {
                     status("الـ PIN غلط — الـ PIN مكتوب تحت على شاشة التلفزيون")
                 } else {
-                    status("متصل · " + (state.optString("title").ifBlank { state.optString("url") }))
+                    status("متصل · v" + state.optString("version") + " · " + (state.optString("title").ifBlank { state.optString("url") }))
                 }
             }
         }
@@ -334,7 +334,7 @@ class MainActivity : Activity() {
     private fun key(name: String) {
         val target = remote ?: return
         worker.execute {
-            val result = target.post("/key", JSONObject().put("k", name))
+            val result = target.control("/key/" + name)
             main.post { noteResult(result, "الأمر") }
         }
     }
@@ -394,7 +394,7 @@ class MainActivity : Activity() {
         }
         status("بجيب المفضلة…")
         worker.execute {
-            val json = target.get("/fav")
+            val json = target.control("/fav")
             val items = ArrayList<Pair<String, String>>()
             val array = json?.optJSONArray("items")
             if (array != null) {
@@ -451,7 +451,7 @@ class MainActivity : Activity() {
     private fun openOnTv(url: String) {
         val target = remote ?: return
         worker.execute {
-            val result = target.post("/url", JSONObject().put("u", url))
+            val result = target.control("/url?v=" + Remote.encode(url))
             main.post { noteResult(result, "فتح الموقع") }
         }
     }
@@ -478,7 +478,7 @@ class MainActivity : Activity() {
                     val title = titleField.text.toString()
                     val old = item.second
                     worker.execute {
-                        val result = target.post("/fav/save", JSONObject().put("old", old).put("t", title).put("u", url))
+                        val result = target.control("/fav/save?old=" + Remote.encode(old) + "&t=" + Remote.encode(title) + "&u=" + Remote.encode(url))
                         main.post { noteResult(result, "حفظ المفضلة") }
                     }
                 }
@@ -490,7 +490,7 @@ class MainActivity : Activity() {
     private fun removeFavorite(url: String) {
         val target = remote ?: return
         worker.execute {
-            val result = target.post("/fav/delete", JSONObject().put("u", url))
+            val result = target.control("/fav/delete?u=" + Remote.encode(url))
             main.post { noteResult(result, "حذف المفضلة") }
         }
     }
@@ -498,7 +498,7 @@ class MainActivity : Activity() {
     private fun moveFavorite(url: String, delta: Int) {
         val target = remote ?: return
         worker.execute {
-            val result = target.post("/fav/move", JSONObject().put("u", url).put("d", delta))
+            val result = target.control("/fav/move?u=" + Remote.encode(url) + "&d=" + delta)
             main.post { noteResult(result, "ترتيب المفضلة") }
         }
     }
@@ -509,7 +509,7 @@ class MainActivity : Activity() {
         if (raw.isEmpty()) return
         val url = if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "https://" + raw
         worker.execute {
-            val result = target.post("/url", JSONObject().put("u", url))
+            val result = target.control("/url?v=" + Remote.encode(url))
             main.post { noteResult(result, "فتح الموقع") }
         }
     }
@@ -531,7 +531,7 @@ class MainActivity : Activity() {
             val target = remote
             if (target != null) {
                 worker.execute {
-                    val state = target.get("/state")
+                    val state = target.control("/status")
                     if (state != null && state.optString("error") != "pin") {
                         val title = state.optString("title").ifBlank { state.optString("url") }
                         main.post { status("متصل · " + title) }
