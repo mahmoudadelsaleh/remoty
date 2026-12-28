@@ -1164,8 +1164,8 @@ class MainActivity : Activity() {
 
         holder.addView(smallChip("➡") { onUp() })
         holder.addView(smallChip("⬅") { onDown() })
-        holder.addView(smallChip("✎") { onEdit() })
-        holder.addView(smallChip("✕", Design.DANGER) { onDelete() })
+        holder.addView(smallChip("تعديل") { onEdit() })
+        holder.addView(smallChip("✕ حذف", Design.DANGER) { onDelete() })
 
         val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         params.bottomMargin = dp(10)
@@ -1181,7 +1181,8 @@ class MainActivity : Activity() {
         view.isClickable = true
         view.setOnClickListener { onClick() }
         Design.focusable(view, this, Design.SURFACE_HIGH, Design.ACCENT_DEEP, Design.RADIUS_CARD)
-        val params = LinearLayout.LayoutParams(dp(74), dp(60))
+        view.setPadding(dp(22), 0, dp(22), 0)
+        val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(62))
         params.marginEnd = dp(14)
         view.layoutParams = params
         return view
