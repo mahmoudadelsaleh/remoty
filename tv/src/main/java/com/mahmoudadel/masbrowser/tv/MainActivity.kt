@@ -926,14 +926,24 @@ class MainActivity : Activity() {
                 closePanel()
                 return true
             }
+            if (code == KeyEvent.KEYCODE_GUIDE || code == KeyEvent.KEYCODE_INFO) {
+                if (chromeHidden) showChrome() else hideChrome()
+                return true
+            }
             if (code == KeyEvent.KEYCODE_BACK) {
+                if (chromeHidden) {
+                    showChrome()
+                    return true
+                }
                 handleBack()
                 return true
             }
             if (code == KeyEvent.KEYCODE_MENU) {
+                showChrome()
                 showPanel(PANEL_MENU)
                 return true
             }
+            touchChrome()
             if (pointerMode && panel == null && fullscreenView == null) {
                 when (code) {
                     KeyEvent.KEYCODE_DPAD_UP -> { moveCursor("up"); return true }
@@ -1721,25 +1731,6 @@ class MainActivity : Activity() {
             view.animate().translationY(0f).alpha(1f).setDuration(200).start()
         }
         if (store.autoHideChrome) main.postDelayed(hideChromeTask, 2500)
-    }
-
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN) {
-            when (event.keyCode) {
-                KeyEvent.KEYCODE_MENU -> {
-                    if (chromeHidden) showChrome() else hideChrome()
-                    return true
-                }
-                KeyEvent.KEYCODE_BACK -> {
-                    if (chromeHidden) {
-                        showChrome()
-                        return true
-                    }
-                }
-                else -> touchChrome()
-            }
-        }
-        return super.dispatchKeyEvent(event)
     }
 
     private fun chromeScaleLabel(): String = when (store.chromeScale) {
