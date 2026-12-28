@@ -1,6 +1,7 @@
 package com.mahmoudadel.masbrowser.phone
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.Color
@@ -103,6 +104,11 @@ class MainActivity : Activity() {
         actions.addView(button("بحث في الشبكة") { discover() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         actions.addView(button("امسح QR") { scan() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(actions)
+
+        val favRow = LinearLayout(this)
+        favRow.orientation = LinearLayout.HORIZONTAL
+        favRow.addView(button("المفضلة على التلفزيون") { showFavorites() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(favRow)
 
         statusView = TextView(this)
         statusView.text = "مش متصل"
@@ -320,6 +326,123 @@ class MainActivity : Activity() {
         worker.execute {
             val result = target.post("/key", JSONObject().put("k", name))
             main.post { noteResult(result, "الأمر") }
+        }
+    }
+
+    private fun showFavorites() {
+        val target = remote
+        if (target == null) {
+            status("اتصل بالتلفزيون الأول")
+            return
+        }
+        status("بجيب المفضلة…")
+        worker.execute {
+            val json = target.get("/fav")
+            val items = ArrayList<Pair<String, String>>()
+            val array = json?.optJSONArray("items")
+            if (array != null) {
+                for (i in 0 until array.length()) {
+                    val o = array.optJSONObject(i) ?: continue
+                    val url = o.optString("u", "")
+                    if (url.isEmpty()) continue
+                    items.add(Pair(o.optString("t", url), url))
+                }
+            }
+            main.post {
+                if (items.isEmpty()) {
+                    status("مفيش مفضلة على التلفزيون لسه")
+                } else {
+                    showFavDialog(items)
+                }
+            }
+        }
+    }
+
+    private fun showFavDialog(items: List<Pair<String, String>>) {
+        val labels = items.map { it.first }.toTypedArray()
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("المفضلة — اضغط للفتح، اضغط مطوّل للتعديل")
+            .setItems(labels) { _, which -> openOnTv(items[which].second) }
+            .setNegativeButton("قفل", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.listView.setOnItemLongClickListener { _, _, position, _ ->
+                favActions(items[position])
+                true
+            }
+        }
+        dialog.show()
+    }
+
+    private fun favActions(item: Pair<String, String>) {
+        val options = arrayOf("افتح على التلفزيون", "تعديل الاسم أو الرابط", "طلّعه فوق", "نزّله تحت", "احذفه")
+        AlertDialog.Builder(this)
+            .setTitle(item.first)
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> openOnTv(item.second)
+                    1 -> editFavorite(item)
+                    2 -> moveFavorite(item.second, -1)
+                    3 -> moveFavorite(item.second, 1)
+                    else -> removeFavorite(item.second)
+                }
+            }
+            .setNegativeButton("إلغاء", null)
+            .show()
+    }
+
+    private fun openOnTv(url: String) {
+        val target = remote ?: return
+        worker.execute {
+            val result = target.post("/url", JSONObject().put("u", url))
+            main.post { noteResult(result, "فتح الموقع") }
+        }
+    }
+
+    private fun editFavorite(item: Pair<String, String>) {
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(dp(16), dp(8), dp(16), dp(8))
+        val titleField = EditText(this)
+        titleField.setText(item.first)
+        titleField.hint = "الاسم"
+        val urlField = EditText(this)
+        urlField.setText(item.second)
+        urlField.hint = "الرابط"
+        box.addView(titleField)
+        box.addView(urlField)
+        AlertDialog.Builder(this)
+            .setTitle("تعديل المفضلة")
+            .setView(box)
+            .setPositiveButton("حفظ") { _, _ ->
+                val target = remote
+                val url = urlField.text.toString().trim()
+                if (target != null && url.isNotEmpty()) {
+                    val title = titleField.text.toString()
+                    val old = item.second
+                    worker.execute {
+                        val result = target.post("/fav/save", JSONObject().put("old", old).put("t", title).put("u", url))
+                        main.post { noteResult(result, "حفظ المفضلة") }
+                    }
+                }
+            }
+            .setNegativeButton("إلغاء", null)
+            .show()
+    }
+
+    private fun removeFavorite(url: String) {
+        val target = remote ?: return
+        worker.execute {
+            val result = target.post("/fav/delete", JSONObject().put("u", url))
+            main.post { noteResult(result, "حذف المفضلة") }
+        }
+    }
+
+    private fun moveFavorite(url: String, delta: Int) {
+        val target = remote ?: return
+        worker.execute {
+            val result = target.post("/fav/move", JSONObject().put("u", url).put("d", delta))
+            main.post { noteResult(result, "ترتيب المفضلة") }
         }
     }
 

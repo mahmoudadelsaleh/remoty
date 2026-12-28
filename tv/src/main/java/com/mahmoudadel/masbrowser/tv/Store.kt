@@ -5,7 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.security.SecureRandom
 
-/** Everything the browser remembers: the phone PIN, the user agent choice, visits, bookmarks. */
+/** Everything the browser remembers: PIN, user agent, visits, favourites, quick links. */
 class Store(context: Context) {
     private val prefs = context.getSharedPreferences("masbrowser", Context.MODE_PRIVATE)
 
@@ -28,6 +28,8 @@ class Store(context: Context) {
         set(value) {
             prefs.edit().putBoolean("desktop_ua", value).apply()
         }
+
+    // region visits
 
     private fun sitesObject(): JSONObject = try {
         JSONObject(prefs.getString("sites", "{}") ?: "{}")
@@ -66,41 +68,27 @@ class Store(context: Context) {
         for (key in keys.drop(300)) all.remove(key)
     }
 
-    fun topSites(limit: Int): List<Site> {
+    fun topSites(limit: Int): List<Site> = sortedSites().sortedWith(
+        compareByDescending<Site> { it.visits }.thenByDescending { it.last }
+    ).take(limit)
+
+    fun recent(limit: Int): List<Site> = sortedSites().sortedByDescending { it.last }.take(limit)
+
+    private fun sortedSites(): List<Site> {
         val all = sitesObject()
         val out = ArrayList<Site>()
         for (key in all.keys()) {
             val o = all.optJSONObject(key) ?: continue
             out.add(Site(key, o.optString("t", key), o.optInt("v", 0), o.optLong("l", 0L)))
-        }
-        out.sortWith(compareByDescending<Site> { it.visits }.thenByDescending { it.last })
-        return out.take(limit)
-    }
-
-    fun recent(limit: Int): List<Site> {
-        val all = sitesObject()
-        val out = ArrayList<Site>()
-        for (key in all.keys()) {
-            val o = all.optJSONObject(key) ?: continue
-            out.add(Site(key, o.optString("t", key), o.optInt("v", 0), o.optLong("l", 0L)))
-        }
-        out.sortByDescending { it.last }
-        return out.take(limit)
-    }
-
-    fun bookmarks(): List<Site> {
-        val raw = prefs.getString("bookmarks", "[]") ?: "[]"
-        val out = ArrayList<Site>()
-        try {
-            val arr = JSONArray(raw)
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                out.add(Site(o.optString("u"), o.optString("t"), 0, o.optLong("l", 0L)))
-            }
-        } catch (t: Throwable) {
         }
         return out
     }
+
+    // endregion
+
+    // region favourites
+
+    fun bookmarks(): List<Site> = readSites("bookmarks")
 
     fun isBookmarked(url: String): Boolean = bookmarks().any { it.url == url }
 
@@ -113,6 +101,99 @@ class Store(context: Context) {
         } else {
             list.add(0, Site(url, if (title.isBlank()) url else title, 0, System.currentTimeMillis()))
         }
+        writeSites("bookmarks", list)
+        return added
+    }
+
+    /** index < 0 adds; otherwise replaces the entry at that position. */
+    fun saveBookmark(index: Int, title: String, url: String) {
+        val list = bookmarks().toMutableList()
+        val cleanUrl = url.trim()
+        if (cleanUrl.isEmpty()) return
+        val entry = Site(cleanUrl, title.trim().ifBlank { cleanUrl }, 0, System.currentTimeMillis())
+        if (index in list.indices) list[index] = entry else list.add(0, entry)
+        writeSites("bookmarks", list)
+    }
+
+    fun removeBookmark(index: Int) {
+        val list = bookmarks().toMutableList()
+        if (index in list.indices) list.removeAt(index)
+        writeSites("bookmarks", list)
+    }
+
+    fun removeBookmarkByUrl(url: String) {
+        val list = bookmarks().toMutableList()
+        list.removeAll { it.url == url }
+        writeSites("bookmarks", list)
+    }
+
+    fun moveBookmark(index: Int, delta: Int): Boolean {
+        val list = bookmarks().toMutableList()
+        if (index !in list.indices) return false
+        val target = index + delta
+        if (target !in list.indices) return false
+        val item = list.removeAt(index)
+        list.add(target, item)
+        writeSites("bookmarks", list)
+        return true
+    }
+
+    fun moveBookmarkByUrl(url: String, delta: Int): Boolean {
+        val index = bookmarks().indexOfFirst { it.url == url }
+        return if (index < 0) false else moveBookmark(index, delta)
+    }
+
+    // endregion
+
+    // region quick links
+
+    fun quickLinks(): List<Site> = readSites("quick")
+
+    fun saveQuick(index: Int, title: String, url: String) {
+        val list = quickLinks().toMutableList()
+        val cleanUrl = url.trim()
+        if (cleanUrl.isEmpty()) return
+        val entry = Site(cleanUrl, title.trim().ifBlank { cleanUrl }, 0, System.currentTimeMillis())
+        if (index in list.indices) list[index] = entry else list.add(entry)
+        writeSites("quick", list)
+    }
+
+    fun removeQuick(index: Int) {
+        val list = quickLinks().toMutableList()
+        if (index in list.indices) list.removeAt(index)
+        writeSites("quick", list)
+    }
+
+    fun moveQuick(index: Int, delta: Int): Boolean {
+        val list = quickLinks().toMutableList()
+        if (index !in list.indices) return false
+        val target = index + delta
+        if (target !in list.indices) return false
+        val item = list.removeAt(index)
+        list.add(target, item)
+        writeSites("quick", list)
+        return true
+    }
+
+    // endregion
+
+    private fun readSites(key: String): List<Site> {
+        val raw = prefs.getString(key, "[]") ?: "[]"
+        val out = ArrayList<Site>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val url = o.optString("u")
+                if (url.isEmpty()) continue
+                out.add(Site(url, o.optString("t", url), 0, o.optLong("l", 0L)))
+            }
+        } catch (t: Throwable) {
+        }
+        return out
+    }
+
+    private fun writeSites(key: String, list: List<Site>) {
         val arr = JSONArray()
         for (site in list) {
             val o = JSONObject()
@@ -121,7 +202,6 @@ class Store(context: Context) {
             o.put("l", site.last)
             arr.put(o)
         }
-        prefs.edit().putString("bookmarks", arr.toString()).apply()
-        return added
+        prefs.edit().putString(key, arr.toString()).apply()
     }
 }

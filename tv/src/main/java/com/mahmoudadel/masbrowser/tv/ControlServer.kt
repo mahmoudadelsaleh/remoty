@@ -23,6 +23,10 @@ class ControlServer(
         fun text(value: String)
         fun open(url: String)
         fun page(): String
+        fun favorites(): JSONObject
+        fun saveFavorite(oldUrl: String, title: String, url: String)
+        fun removeFavorite(url: String)
+        fun moveFavorite(url: String, delta: Int)
     }
 
     @Volatile
@@ -111,6 +115,27 @@ class ControlServer(
                     response = JSONObject().put("error", "pin")
                 }
                 method == "GET" && path == "/state" -> response = handler.state()
+                method == "GET" && path == "/fav" -> response = handler.favorites()
+                method == "POST" && path == "/fav/save" -> {
+                    val bodyJson = jsonOf(body)
+                    val url = bodyJson.optString("u", "")
+                    if (url.isEmpty()) {
+                        code = 400
+                        response = JSONObject().put("error", "u")
+                    } else {
+                        handler.saveFavorite(bodyJson.optString("old", ""), bodyJson.optString("t", ""), url)
+                        response = JSONObject().put("ok", true)
+                    }
+                }
+                method == "POST" && path == "/fav/delete" -> {
+                    handler.removeFavorite(jsonOf(body).optString("u", ""))
+                    response = JSONObject().put("ok", true)
+                }
+                method == "POST" && path == "/fav/move" -> {
+                    val bodyJson = jsonOf(body)
+                    handler.moveFavorite(bodyJson.optString("u", ""), bodyJson.optInt("d", 0))
+                    response = JSONObject().put("ok", true)
+                }
                 method == "POST" && path == "/key" -> {
                     val key = jsonOf(body).optString("k", "")
                     if (key.isEmpty()) {

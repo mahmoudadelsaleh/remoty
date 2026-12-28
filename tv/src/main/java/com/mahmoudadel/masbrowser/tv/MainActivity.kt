@@ -57,6 +57,7 @@ class MainActivity : Activity() {
 
     private var panel: View? = null
     private var qrOverlay: View? = null
+    private var dialog: View? = null
     private var fullscreenView: View? = null
     private var currentUrl: String = Wire.HOME_URL
     private var pointerMode = false
@@ -125,6 +126,8 @@ class MainActivity : Activity() {
         val addressParams = LinearLayout.LayoutParams(0, dp(44), 1f)
         bar.addView(address, addressParams)
 
+        bar.addView(chip("دخول") { goFromBar() })
+        bar.addView(chip("بحث") { searchFromBar() })
         bar.addView(chip("★") { toggleBookmarkHere() })
         bar.addView(chip("⬇") { showPanel(PANEL_DOWNLOADS) })
         bar.addView(chip("☰") { showPanel(PANEL_MENU) })
@@ -173,9 +176,10 @@ class MainActivity : Activity() {
         view.setOnFocusChangeListener { v, hasFocus ->
             v.setBackgroundColor(if (hasFocus) 0xFF2F6FEB.toInt() else 0xFF1B2230.toInt())
         }
-        val params = LinearLayout.LayoutParams(dp(54), dp(44))
+        val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44))
         params.marginStart = dp(8)
         view.layoutParams = params
+        view.minWidth = dp(54)
         return view
     }
 
@@ -232,12 +236,55 @@ class MainActivity : Activity() {
         if (text.isEmpty()) return Wire.HOME_URL
         if (text == "home" || text == "about:home") return Wire.HOME_URL
         if (text.startsWith("http://") || text.startsWith("https://") || text.startsWith("about:") || text.startsWith("data:")) return text
-        return if (text.contains(" ") || !text.contains(".")) {
-            "https://www.google.com/search?q=" + Uri.encode(text)
-        } else {
-            "https://" + text
+        if (looksLikeAddress(text)) {
+            val host = text.substringBefore('/').substringBefore(':')
+            val scheme = if (isIpAddress(host) || host == "localhost") "http://" else "https://"
+            return scheme + text
         }
+        return searchUrl(text)
     }
+
+    private fun searchUrl(text: String): String = "https://www.google.com/search?q=" + Uri.encode(text)
+
+    private fun looksLikeAddress(text: String): Boolean {
+        if (text.contains(" ")) return false
+        val hostPart = text.substringBefore('/')
+        if (hostPart.isEmpty()) return false
+        val host = hostPart.substringBefore(':')
+        if (isIpAddress(host)) return true
+        if (hostPart.contains(':') && hostPart.substringAfter(':').toIntOrNull() != null) return true
+        return host.contains(".") && !host.startsWith(".") && !host.endsWith(".")
+    }
+
+    private fun isIpAddress(host: String): Boolean {
+        val parts = host.split(".")
+        if (parts.size != 4) return false
+        for (part in parts) {
+            val value = part.toIntOrNull() ?: return false
+            if (value < 0 || value > 255) return false
+        }
+        return true
+    }
+
+    private fun goFromBar() {
+        val text = address.text.toString().trim()
+        if (text.isEmpty()) {
+            showStatus("اكتب عنوان أو كلام في الشريط الأول", false)
+            return
+        }
+        load(text)
+    }
+
+    private fun searchFromBar() {
+        val text = address.text.toString().trim()
+        if (text.isEmpty()) {
+            showStatus("اكتب اللي عايز تبحث عنه", false)
+            return
+        }
+        load(searchUrl(text))
+    }
+
+    private fun currentUrlLabel(): String = if (currentUrl == Wire.HOME_URL) "افتح موقع الأول" else shortUrl(currentUrl)
 
     private fun loadHome() {
         currentUrl = Wire.HOME_URL
@@ -286,6 +333,8 @@ class MainActivity : Activity() {
         builder.append(".card .t{font-size:24px;margin-bottom:6px}.card .u{color:#8a93a3;font-size:15px;word-break:break-all}")
         builder.append(".note{margin-top:34px;background:#1a1410;border:1px solid #4a3520;color:#f0c48a;padding:18px 22px;border-radius:14px;font-size:19px;line-height:1.6}")
         builder.append(".hint{margin-top:16px;color:#8a93a3;font-size:17px}")
+        builder.append(".sect{font-size:22px;color:#b9c4d4;margin:6px 0 14px}")
+        builder.append(".card.add{border-style:dashed;border-color:#33506f}")
         builder.append(".pair{display:flex;align-items:center;gap:26px;background:#151c26;border:2px solid #1f2a38;border-radius:20px;padding:20px 26px;margin-bottom:26px;width:max-content}")
         builder.append(".pair img{width:300px;height:300px;background:#fff;border-radius:12px;padding:8px}")
         builder.append(".pair .pt{font-size:26px;margin-bottom:10px}.pair .pin{font-size:34px;letter-spacing:6px;color:#4da3ff}")
@@ -297,8 +346,19 @@ class MainActivity : Activity() {
         builder.append("<div><div class=\"pt\">امسح الكود بالموبايل</div>")
         builder.append("<div class=\"pin\">PIN " + store.pin() + "</div>")
         builder.append("<div class=\"addr\">" + localIp() + ":" + Wire.CONTROL_PORT + "</div></div></div>")
+        val quick = store.quickLinks()
+        if (quick.isNotEmpty()) {
+            builder.append("<div class=\"sect\">روابطك السريعة</div><div class=\"grid\">")
+            for (site in quick) builder.append(card(site.title, site.url))
+            builder.append("<div class=\"card add\" tabindex=\"0\" onclick=\"MasHome.addQuick()\"><div class=\"t\">+ رابط سريع</div><div class=\"u\">ضيف اللي انت عايزه</div></div>")
+            builder.append("</div>")
+        }
+        builder.append("<div class=\"sect\">المواقع الأكثر زيارة</div>")
         builder.append("<div class=\"grid\">")
         for (site in top) builder.append(card(site.title, site.url))
+        if (quick.isEmpty()) {
+            builder.append("<div class=\"card add\" tabindex=\"0\" onclick=\"MasHome.addQuick()\"><div class=\"t\">+ رابط سريع</div><div class=\"u\">ضيف اللي انت عايزه</div></div>")
+        }
         for (pair in fixed) {
             if (top.none { it.url == pair.second }) builder.append(card(pair.first, pair.second))
         }
@@ -424,6 +484,11 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun addQuick() {
+            runOnUiThread { editQuick(-1, null) }
+        }
+
+        @JavascriptInterface
         fun menu() {
             runOnUiThread { showPanel(PANEL_MENU) }
         }
@@ -453,6 +518,10 @@ class MainActivity : Activity() {
         val code = event.keyCode
         val down = event.action == KeyEvent.ACTION_DOWN
         if (down) {
+            if (dialog != null && (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE)) {
+                closeDialog()
+                return true
+            }
             if (qrOverlay != null && (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE)) {
                 closeQrOverlay()
                 return true
@@ -483,6 +552,10 @@ class MainActivity : Activity() {
     }
 
     private fun handleBack() {
+        if (dialog != null) {
+            closeDialog()
+            return
+        }
         if (qrOverlay != null) {
             closeQrOverlay()
             return
@@ -581,7 +654,8 @@ class MainActivity : Activity() {
                 row(list, "رجوع", "يرجع في الصفحة الأول") { web.goBack(); closePanel() }
                 row(list, "تقدّم", "") { if (web.canGoForward()) web.goForward(); closePanel() }
                 row(list, "تحديث", "") { web.reload(); closePanel() }
-                row(list, "المفضلة ★", "المواقع المحفوظة") { showPanel(PANEL_BOOKMARKS) }
+                row(list, "المفضلة ★", "تعديل وترتيب وحذف") { showPanel(PANEL_BOOKMARKS) }
+                row(list, "روابط سريعة", "اللي يظهر على الرئيسية") { showPanel(PANEL_QUICK) }
                 row(list, "السجل", "آخر المواقع") { showPanel(PANEL_HISTORY) }
                 row(list, "التحميلات ⬇", "الملفات اللي نزلت") { showPanel(PANEL_DOWNLOADS) }
                 row(list, if (pointerMode) "وضع المؤشر: شغال" else "وضع المؤشر: مقفول", "للصفحات اللي محتاجة ماوس") { togglePointer() }
@@ -607,9 +681,35 @@ class MainActivity : Activity() {
             }
             PANEL_BOOKMARKS -> {
                 val items = store.bookmarks()
+                row(list, "+ إضافة الصفحة الحالية", currentUrlLabel()) {
+                    toggleBookmarkHere()
+                    showPanel(PANEL_BOOKMARKS)
+                }
                 if (items.isEmpty()) row(list, "مفيش مواقع محفوظة", "افتح موقع واضغط ★") { closePanel() }
-                for (site in items) {
-                    row(list, site.title, shortUrl(site.url)) { load(site.url) }
+                items.forEachIndexed { index, site ->
+                    actionRow(
+                        list, site.title, shortUrl(site.url),
+                        onOpen = { load(site.url) },
+                        onEdit = { editFavorite(index, site) },
+                        onUp = { if (store.moveBookmark(index, -1)) showPanel(PANEL_BOOKMARKS) },
+                        onDown = { if (store.moveBookmark(index, 1)) showPanel(PANEL_BOOKMARKS) },
+                        onDelete = { store.removeBookmark(index); showPanel(PANEL_BOOKMARKS) }
+                    )
+                }
+            }
+            PANEL_QUICK -> {
+                val items = store.quickLinks()
+                row(list, "+ إضافة رابط سريع", "اسم ورابط تختارهم بنفسك") { editQuick(-1, null) }
+                if (items.isEmpty()) row(list, "مفيش روابط سريعة", "الرئيسية فيها زرار + رابط سريع") { closePanel() }
+                items.forEachIndexed { index, site ->
+                    actionRow(
+                        list, site.title, shortUrl(site.url),
+                        onOpen = { load(site.url) },
+                        onEdit = { editQuick(index, site) },
+                        onUp = { if (store.moveQuick(index, -1)) showPanel(PANEL_QUICK) },
+                        onDown = { if (store.moveQuick(index, 1)) showPanel(PANEL_QUICK) },
+                        onDelete = { store.removeQuick(index); showPanel(PANEL_QUICK) }
+                    )
                 }
             }
             PANEL_HISTORY -> {
@@ -633,6 +733,7 @@ class MainActivity : Activity() {
         PANEL_BOOKMARKS -> "المفضلة"
         PANEL_HISTORY -> "السجل"
         PANEL_DOWNLOADS -> "التحميلات"
+        PANEL_QUICK -> "روابط سريعة"
         else -> "القائمة"
     }
 
@@ -736,6 +837,145 @@ class MainActivity : Activity() {
         }
         val added = store.toggleBookmark(currentUrl, web.title ?: currentUrl)
         showStatus(if (added) "اتحفظ في المفضلة ★" else "اتشال من المفضلة", false)
+    }
+
+    private fun actionRow(
+        parent: LinearLayout,
+        title: String,
+        sub: String,
+        onOpen: () -> Unit,
+        onEdit: () -> Unit,
+        onUp: () -> Unit,
+        onDown: () -> Unit,
+        onDelete: () -> Unit
+    ) {
+        val holder = LinearLayout(this)
+        holder.orientation = LinearLayout.HORIZONTAL
+        holder.gravity = Gravity.CENTER_VERTICAL
+        holder.setBackgroundColor(0xFF141A23.toInt())
+
+        val label = TextView(this)
+        label.text = if (sub.isBlank()) title else title + "\n" + sub
+        label.setTextColor(Color.WHITE)
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+        label.setPadding(dp(18), dp(12), dp(18), dp(12))
+        label.isFocusable = true
+        label.isClickable = true
+        label.setOnClickListener { onOpen() }
+        label.setOnFocusChangeListener { v, hasFocus ->
+            v.setBackgroundColor(if (hasFocus) 0xFF2F6FEB.toInt() else 0xFF141A23.toInt())
+        }
+        holder.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+        holder.addView(smallChip("✎") { onEdit() })
+        holder.addView(smallChip("▲") { onUp() })
+        holder.addView(smallChip("▼") { onDown() })
+        holder.addView(smallChip("✕") { onDelete() })
+
+        val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        params.bottomMargin = dp(8)
+        parent.addView(holder, params)
+    }
+
+    private fun smallChip(label: String, onClick: () -> Unit): TextView {
+        val view = TextView(this)
+        view.text = label
+        view.setTextColor(Color.WHITE)
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+        view.gravity = Gravity.CENTER
+        view.isFocusable = true
+        view.isClickable = true
+        view.setBackgroundColor(0xFF1B2230.toInt())
+        view.setOnClickListener { onClick() }
+        view.setOnFocusChangeListener { v, hasFocus ->
+            v.setBackgroundColor(if (hasFocus) 0xFF2F6FEB.toInt() else 0xFF1B2230.toInt())
+        }
+        val params = LinearLayout.LayoutParams(dp(52), dp(46))
+        params.marginEnd = dp(6)
+        view.layoutParams = params
+        return view
+    }
+
+    private fun editFavorite(index: Int, site: Store.Site?) {
+        val startUrl = site?.url ?: if (currentUrl == Wire.HOME_URL) "" else currentUrl
+        val startTitle = site?.title ?: (web.title ?: "")
+        editDialog(if (site == null) "إضافة للمفضلة" else "تعديل المفضلة", startTitle, startUrl) { title, url ->
+            store.saveBookmark(index, title, url)
+            showPanel(PANEL_BOOKMARKS)
+        }
+    }
+
+    private fun editQuick(index: Int, site: Store.Site?) {
+        editDialog(if (site == null) "إضافة رابط سريع" else "تعديل رابط سريع", site?.title ?: "", site?.url ?: "") { title, url ->
+            store.saveQuick(index, title, url)
+            loadHome()
+            showPanel(PANEL_QUICK)
+        }
+    }
+
+    private fun editDialog(title: String, initialTitle: String, initialUrl: String, onSave: (String, String) -> Unit) {
+        closePanel()
+        closeDialog()
+
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(dp(40), dp(26), dp(40), dp(26))
+        box.setBackgroundColor(0xFF0E131A.toInt())
+
+        val heading = TextView(this)
+        heading.text = title
+        heading.setTextColor(Color.WHITE)
+        heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+        box.addView(heading)
+
+        val titleField = EditText(this)
+        titleField.hint = "الاسم"
+        titleField.setSingleLine(true)
+        titleField.setText(initialTitle)
+        styleField(titleField)
+        box.addView(titleField)
+
+        val urlField = EditText(this)
+        urlField.hint = "الرابط مثل google.com"
+        urlField.setSingleLine(true)
+        urlField.setText(initialUrl)
+        styleField(urlField)
+        box.addView(urlField)
+
+        val actions = LinearLayout(this)
+        actions.orientation = LinearLayout.HORIZONTAL
+        actions.setPadding(0, dp(14), 0, 0)
+        actions.addView(chip("حفظ") {
+            onSave(titleField.text.toString(), urlField.text.toString())
+            closeDialog()
+        })
+        actions.addView(chip("إلغاء") { closeDialog() })
+        box.addView(actions)
+
+        val overlay = FrameLayout(this)
+        overlay.setBackgroundColor(0xE6000000.toInt())
+        overlay.addView(box, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        root.addView(overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        dialog = overlay
+        titleField.requestFocus()
+    }
+
+    private fun styleField(field: EditText) {
+        field.setTextColor(Color.WHITE)
+        field.setHintTextColor(0xFF8A93A3.toInt())
+        field.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+        field.setBackgroundColor(0xFF1B2230.toInt())
+        field.setPadding(dp(12), dp(10), dp(12), dp(10))
+        val params = LinearLayout.LayoutParams(dp(580), ViewGroup.LayoutParams.WRAP_CONTENT)
+        params.topMargin = dp(12)
+        field.layoutParams = params
+    }
+
+    private fun closeDialog() {
+        val view = dialog ?: return
+        root.removeView(view)
+        dialog = null
+        web.requestFocus()
     }
 
     private fun closePanel() {
@@ -857,6 +1097,23 @@ class MainActivity : Activity() {
         }
 
         override fun page(): String = controlPage()
+
+        override fun favorites(): JSONObject = favoritesJson()
+
+        override fun saveFavorite(oldUrl: String, title: String, url: String) {
+            runOnUiThread {
+                val index = if (oldUrl.isBlank()) -1 else store.bookmarks().indexOfFirst { it.url == oldUrl }
+                store.saveBookmark(index, title, url)
+            }
+        }
+
+        override fun removeFavorite(url: String) {
+            runOnUiThread { store.removeBookmarkByUrl(url) }
+        }
+
+        override fun moveFavorite(url: String, delta: Int) {
+            runOnUiThread { store.moveBookmarkByUrl(url, delta) }
+        }
     }
 
     private fun stateJson(): JSONObject {
@@ -869,6 +1126,31 @@ class MainActivity : Activity() {
         }
         latch.await(2, TimeUnit.SECONDS)
         return out ?: JSONObject().put("url", "").put("error", "busy")
+    }
+
+    private fun favoritesJson(): JSONObject {
+        if (Looper.myLooper() == Looper.getMainLooper()) return buildFavorites()
+        var out: JSONObject? = null
+        val latch = CountDownLatch(1)
+        runOnUiThread {
+            out = buildFavorites()
+            latch.countDown()
+        }
+        latch.await(2, TimeUnit.SECONDS)
+        return out ?: JSONObject()
+    }
+
+    private fun buildFavorites(): JSONObject {
+        val items = org.json.JSONArray()
+        for (site in store.bookmarks()) {
+            val entry = JSONObject()
+            entry.put("u", site.url)
+            entry.put("t", site.title)
+            items.put(entry)
+        }
+        val json = JSONObject()
+        json.put("items", items)
+        return json
     }
 
     private fun buildState(): JSONObject {
@@ -984,6 +1266,7 @@ class MainActivity : Activity() {
         const val PANEL_BOOKMARKS = 1
         const val PANEL_HISTORY = 2
         const val PANEL_DOWNLOADS = 3
+        const val PANEL_QUICK = 4
         const val DESKTOP_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36 MasBrowser/0.1"
     }
 }
