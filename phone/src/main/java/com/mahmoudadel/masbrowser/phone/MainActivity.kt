@@ -16,6 +16,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -55,6 +56,10 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         prefs = getSharedPreferences("masbrowser_remote", MODE_PRIVATE)
         buildUi()
+        val verdict = LicenseHooks.entitlement.check(this)
+        if (!verdict.licensed) {
+            statusView.text = "التطبيق مش مفعّل: " + verdict.detail
+        }
         restore()
         connect(true)
         main.postDelayed(pollState, 800)
@@ -108,6 +113,7 @@ class MainActivity : Activity() {
         val favRow = LinearLayout(this)
         favRow.orientation = LinearLayout.HORIZONTAL
         favRow.addView(button("المفضلة على التلفزيون") { showFavorites() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        favRow.addView(button("حول") { showAbout() }, LinearLayout.LayoutParams(dp(90), ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(favRow)
 
         statusView = TextView(this)
@@ -331,6 +337,53 @@ class MainActivity : Activity() {
             val result = target.post("/key", JSONObject().put("k", name))
             main.post { noteResult(result, "الأمر") }
         }
+    }
+
+    private fun showAbout() {
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.gravity = Gravity.CENTER_HORIZONTAL
+        box.setPadding(dp(20), dp(16), dp(20), dp(16))
+
+        val avatar = ImageView(this)
+        val bitmap = Avatar.circular(this, R.drawable.mas_about, dp(92))
+        if (bitmap != null) avatar.setImageBitmap(bitmap)
+        box.addView(avatar, LinearLayout.LayoutParams(dp(92), dp(92)))
+
+        val name = TextView(this)
+        name.text = "محمود عادل"
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+        name.setPadding(0, dp(10), 0, 0)
+        box.addView(name)
+
+        val latin = TextView(this)
+        latin.text = "Mahmoud Adel"
+        latin.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        box.addView(latin)
+
+        val version = TextView(this)
+        version.text = "Mas Browser — الإصدار " + Wire.APP_VERSION
+        version.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        version.setPadding(0, dp(8), 0, 0)
+        box.addView(version)
+
+        val line = TextView(this)
+        line.text = "ريموت المتصفح: كتابة وأسهم وفتح المواقع على التلفزيون."
+        line.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        line.setPadding(0, dp(6), 0, 0)
+        box.addView(line)
+
+        val code = TextView(this)
+        code.text = "كود الجهاز: " + License.deviceCode(this)
+        code.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        code.setPadding(0, dp(10), 0, 0)
+        box.addView(code)
+
+        AlertDialog.Builder(this)
+            .setTitle("حول التطبيق")
+            .setView(box)
+            .setPositiveButton("قفل", null)
+            .show()
     }
 
     private fun showFavorites() {

@@ -76,6 +76,10 @@ class MainActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         store = Store(this)
         buildUi()
+        val verdict = LicenseHooks.entitlement.check(this)
+        if (!verdict.licensed) {
+            showStatus("التطبيق مش مفعّل: " + verdict.detail, false)
+        }
         startControl()
         loadHome()
         showPin(15000)
@@ -666,6 +670,7 @@ class MainActivity : Activity() {
                 row(list, "المفضلة ★", "تعديل وترتيب وحذف") { showPanel(PANEL_BOOKMARKS) }
                 row(list, "روابط سريعة", "اللي يظهر على الرئيسية") { showPanel(PANEL_QUICK) }
                 row(list, "IPTV — القنوات", "قوائم التشغيل والقنوات المفضلة") { openIptv() }
+                row(list, "حول التطبيق", "محمود عادل · الإصدار " + Wire.APP_VERSION) { showAbout() }
                 row(list, "السجل", "آخر المواقع") { showPanel(PANEL_HISTORY) }
                 row(list, "التحميلات ⬇", "الملفات اللي نزلت") { showPanel(PANEL_DOWNLOADS) }
                 row(list, if (pointerMode) "وضع المؤشر: شغال" else "وضع المؤشر: مقفول", "للصفحات اللي محتاجة ماوس") { togglePointer() }
@@ -763,6 +768,68 @@ class MainActivity : Activity() {
         val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         params.bottomMargin = dp(8)
         parent.addView(item, params)
+    }
+
+    private fun showAbout() {
+        closePanel()
+        closeDialog()
+
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.gravity = Gravity.CENTER_HORIZONTAL
+        box.setBackgroundColor(0xFF0E131A.toInt())
+        box.setPadding(dp(52), dp(30), dp(52), dp(30))
+
+        val avatar = android.widget.ImageView(this)
+        val bitmap = Avatar.circular(this, R.drawable.mas_about, dp(92))
+        if (bitmap != null) avatar.setImageBitmap(bitmap)
+        box.addView(avatar, LinearLayout.LayoutParams(dp(92), dp(92)))
+
+        val name = TextView(this)
+        name.text = "محمود عادل"
+        name.setTextColor(Color.WHITE)
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+        name.setPadding(0, dp(12), 0, 0)
+        box.addView(name)
+
+        val latin = TextView(this)
+        latin.text = "Mahmoud Adel"
+        latin.setTextColor(0xFF8A93A3.toInt())
+        latin.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        box.addView(latin)
+
+        val version = TextView(this)
+        version.text = "Mas Browser — الإصدار " + Wire.APP_VERSION
+        version.setTextColor(0xFF4DA3FF.toInt())
+        version.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+        version.setPadding(0, dp(12), 0, 0)
+        box.addView(version)
+
+        val line = TextView(this)
+        line.text = "متصفح للتلفزيون بتحكم من الموبايل، تحميل ملفات، وقسم IPTV."
+        line.setTextColor(0xFFB9C4D4.toInt())
+        line.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+        line.setPadding(0, dp(8), 0, 0)
+        box.addView(line)
+
+        val code = TextView(this)
+        code.text = "كود الجهاز: " + License.deviceCode(this)
+        code.setTextColor(0xFF8A93A3.toInt())
+        code.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        code.setPadding(0, dp(14), 0, 0)
+        box.addView(code)
+
+        val actions = LinearLayout(this)
+        actions.orientation = LinearLayout.HORIZONTAL
+        actions.setPadding(0, dp(16), 0, 0)
+        actions.addView(chip("رجوع") { closeDialog() })
+        box.addView(actions)
+
+        val overlay = FrameLayout(this)
+        overlay.setBackgroundColor(0xE6000000.toInt())
+        overlay.addView(box, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        root.addView(overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        dialog = overlay
     }
 
     private fun openIptv() {
@@ -1249,6 +1316,7 @@ class MainActivity : Activity() {
     }
 
     private fun showStatus(text: String, sticky: Boolean) {
+        if (isFinishing || isDestroyed) return
         statusView.text = text
         statusView.visibility = View.VISIBLE
         main.removeCallbacks(hideStatusRunnable)

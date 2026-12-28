@@ -44,7 +44,9 @@ class IptvActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val verdict = LicenseHooks.entitlement.check(this)
         buildUi()
+        if (!verdict.licensed) showStatus("التطبيق مش مفعّل: " + verdict.detail)
         loadPlaylists()
     }
 
@@ -177,6 +179,7 @@ class IptvActivity : Activity() {
         worker.execute {
             val result = Iptv.refresh(this, playlist)
             main.post {
+                if (isFinishing || isDestroyed) return@post
                 if (result.first) {
                     channels = Iptv.channels(this, playlist)
                     refreshUi()
