@@ -44,7 +44,9 @@ class ControlServer(
         fun removeFavorite(url: String)
         fun moveFavorite(url: String, delta: Int)
         fun quickLinks(): JSONObject
-        fun saveQuick(title: String, url: String)
+        fun saveQuick(index: Int, title: String, url: String)
+        fun removeQuick(index: Int)
+        fun moveQuick(index: Int, delta: Int)
     }
 
     private val clients = ConcurrentHashMap<String, Long>()
@@ -205,9 +207,21 @@ class ControlServer(
                         code = 400
                         response = JSONObject().put("error", "v")
                     } else {
-                        handler.saveQuick(params["t"] ?: "", url)
+                        val index = (params["i"] ?: "").toIntOrNull() ?: -1
+                        handler.saveQuick(index, params["t"] ?: "", url)
                         response = JSONObject().put("ok", true)
                     }
+                }
+                path == "/quick/delete" -> {
+                    handler.removeQuick((params["i"] ?: "").toIntOrNull() ?: -1)
+                    response = JSONObject().put("ok", true)
+                }
+                path == "/quick/move" -> {
+                    handler.moveQuick(
+                        (params["i"] ?: "").toIntOrNull() ?: -1,
+                        (params["d"] ?: "0").toIntOrNull() ?: 0
+                    )
+                    response = JSONObject().put("ok", true)
                 }
                 path == "/fav/save" -> {
                     val url = params["u"] ?: ""

@@ -60,6 +60,7 @@ class MainActivity : Activity() {
     private lateinit var chrome: Chrome
 
     private var panel: View? = null
+    private var panelKind = 0
     private var qrOverlay: View? = null
     private var dialog: View? = null
     private var fullscreenView: View? = null
@@ -771,6 +772,7 @@ class MainActivity : Activity() {
 
     private fun showPanel(kind: Int) {
         closePanel()
+        panelKind = kind
         val box = FrameLayout(this)
         box.setBackgroundColor(0xFA0A0E14.toInt())
         val scroll = ScrollView(this)
@@ -838,7 +840,7 @@ class MainActivity : Activity() {
                 if (items.isEmpty()) row(list, "مفيش مواقع محفوظة", "افتح موقع واضغط ★") { closePanel() }
                 items.forEachIndexed { index, site ->
                     actionRow(
-                        list, site.title, shortUrl(site.url),
+                        list, 0, site.title, shortUrl(site.url),
                         onOpen = { load(site.url) },
                         onEdit = { editFavorite(index, site) },
                         onUp = { if (store.moveBookmark(index, -1)) showPanel(PANEL_BOOKMARKS) },
@@ -861,11 +863,17 @@ class MainActivity : Activity() {
             }
             PANEL_QUICK -> {
                 val items = store.quickLinks()
+                val hint = TextView(this)
+                hint.text = "الترتيب ده هو نفسه ترتيب المربعات في الرئيسية. ➡ يقدّم الموقع، ⬅ يأخّره، ✎ تعديل، ✕ حذف."
+                hint.setTextColor(Design.TEXT_DIM)
+                hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                hint.setPadding(0, 0, 0, dp(14))
+                list.addView(hint)
                 row(list, "+ إضافة رابط سريع", "اسم ورابط تختارهم بنفسك") { editQuick(-1, null) }
-                if (items.isEmpty()) row(list, "مفيش روابط سريعة", "الرئيسية فيها زرار + رابط سريع") { closePanel() }
+                if (items.isEmpty()) row(list, "مفيش روابط سريعة", "اضغط + إضافة فوق وتقدر ترتبهم بعد كده") { closePanel() }
                 items.forEachIndexed { index, site ->
                     actionRow(
-                        list, site.title, shortUrl(site.url),
+                        list, index + 1, site.title, shortUrl(site.url),
                         onOpen = { load(site.url) },
                         onEdit = { editQuick(index, site) },
                         onUp = { if (store.moveQuick(index, -1)) showPanel(PANEL_QUICK) },
@@ -1124,6 +1132,7 @@ class MainActivity : Activity() {
 
     private fun actionRow(
         parent: LinearLayout,
+        position: Int,
         title: String,
         sub: String,
         onOpen: () -> Unit,
@@ -1135,44 +1144,43 @@ class MainActivity : Activity() {
         val holder = LinearLayout(this)
         holder.orientation = LinearLayout.HORIZONTAL
         holder.gravity = Gravity.CENTER_VERTICAL
-        holder.setBackgroundColor(0xFF141A23.toInt())
+        holder.background = Design.surface(this, Design.SURFACE)
 
         val label = TextView(this)
-        label.text = if (sub.isBlank()) title else title + "\n" + sub
-        label.setTextColor(Color.WHITE)
-        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
-        label.setPadding(dp(18), dp(12), dp(18), dp(12))
+        val head = if (position > 0) position.toString() + " · " + title else title
+        label.text = if (sub.isBlank()) head else head + "\n" + sub
+        label.setTextColor(Design.TEXT)
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
+        label.setLineSpacing(dp(3).toFloat(), 1f)
+        label.setPadding(dp(20), dp(12), dp(20), dp(12))
         label.isFocusable = true
         label.isClickable = true
         label.setOnClickListener { onOpen() }
         label.setOnFocusChangeListener { v, hasFocus ->
-            v.setBackgroundColor(if (hasFocus) 0xFF2F6FEB.toInt() else 0xFF141A23.toInt())
+            v.background = if (hasFocus) Design.surface(this, Design.SURFACE_HIGH, Design.RADIUS_CARD, Design.ACCENT)
+            else Design.surface(this, Design.SURFACE)
         }
         holder.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
+        holder.addView(smallChip("➡") { onUp() })
+        holder.addView(smallChip("⬅") { onDown() })
         holder.addView(smallChip("✎") { onEdit() })
-        holder.addView(smallChip("▲") { onUp() })
-        holder.addView(smallChip("▼") { onDown() })
-        holder.addView(smallChip("✕") { onDelete() })
+        holder.addView(smallChip("✕", Design.DANGER) { onDelete() })
 
         val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        params.bottomMargin = dp(8)
+        params.bottomMargin = dp(10)
         parent.addView(holder, params)
     }
 
-    private fun smallChip(label: String, onClick: () -> Unit): TextView {
+    private fun smallChip(label: String, color: Int = Design.TEXT, onClick: () -> Unit): TextView {
         val view = TextView(this)
         view.text = label
-        view.setTextColor(Color.WHITE)
+        view.setTextColor(color)
         view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
         view.gravity = Gravity.CENTER
-        view.isFocusable = true
         view.isClickable = true
-        view.setBackgroundColor(0xFF1B2230.toInt())
         view.setOnClickListener { onClick() }
-        view.setOnFocusChangeListener { v, hasFocus ->
-            v.setBackgroundColor(if (hasFocus) 0xFF2F6FEB.toInt() else 0xFF1B2230.toInt())
-        }
+        Design.focusable(view, this, Design.SURFACE_HIGH, Design.ACCENT_DEEP, Design.RADIUS_CARD)
         val params = LinearLayout.LayoutParams(dp(52), dp(46))
         params.marginEnd = dp(6)
         view.layoutParams = params
@@ -1529,8 +1537,29 @@ class MainActivity : Activity() {
 
         override fun quickLinks(): JSONObject = quickLinksJson()
 
-        override fun saveQuick(title: String, url: String) {
-            runOnUiThread { store.saveQuick(-1, title, Digits.latin(url)) }
+        override fun saveQuick(index: Int, title: String, url: String) {
+            runOnUiThread {
+                store.saveQuick(index, title, Digits.latin(url))
+                loadHome()
+                if (panelKind == PANEL_QUICK) showPanel(PANEL_QUICK)
+            }
+        }
+
+        override fun removeQuick(index: Int) {
+            runOnUiThread {
+                store.removeQuick(index)
+                loadHome()
+                if (panelKind == PANEL_QUICK) showPanel(PANEL_QUICK)
+            }
+        }
+
+        override fun moveQuick(index: Int, delta: Int) {
+            runOnUiThread {
+                if (store.moveQuick(index, delta)) {
+                    loadHome()
+                    if (panelKind == PANEL_QUICK) showPanel(PANEL_QUICK)
+                }
+            }
         }
     }
 

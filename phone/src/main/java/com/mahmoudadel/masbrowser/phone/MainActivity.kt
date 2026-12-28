@@ -125,6 +125,7 @@ class MainActivity : Activity() {
         val favRow = LinearLayout(this)
         favRow.orientation = LinearLayout.HORIZONTAL
         favRow.addView(button("المفضلة على التلفزيون") { showFavorites() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        favRow.addView(button("مواقع سريعة") { showQuickEditor() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         favRow.addView(button("حول") { showAbout() }, LinearLayout.LayoutParams(dp(90), ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(favRow)
 
@@ -619,6 +620,168 @@ class MainActivity : Activity() {
         } else if (result.optString("error") == "blocked") {
             status("التلفزيون فصل التحكم. من القائمة على التلفزيون: «اسمح للكل تاني»")
         }
+    }
+
+    // region quick links editor (add, rename, reorder, delete)
+
+    private fun showQuickEditor() {
+        val target = remote
+        if (target == null) {
+            status("اتصل بالتلفزيون الأول")
+            return
+        }
+        status("بجيب المواقع السريعة…")
+        worker.execute {
+            val json = target.control("/quick")
+            val items = ArrayList<Pair<String, String>>()
+            val array = json?.optJSONArray("items")
+            if (array != null) {
+                for (i in 0 until array.length()) {
+                    val o = array.optJSONObject(i) ?: continue
+                    val url = o.optString("u", "")
+                    if (url.isEmpty()) continue
+                    items.add(Pair(o.optString("t", url), url))
+                }
+            }
+            main.post { status("متصل — عدّل الترتيب من تحت"); quickDialog(items) }
+        }
+    }
+
+    private fun quickDialog(items: List<Pair<String, String>>) {
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(dp(16), dp(8), dp(16), dp(8))
+
+        val intro = TextView(this)
+        intro.text = "الترتيب ده هو نفسه ترتيب المربعات في الرئيسية. ➡ يقدّم، ⬅ يأخّر."
+        intro.setTextColor(Design.TEXT_DIM)
+        intro.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        intro.setPadding(0, 0, 0, dp(10))
+        box.addView(intro)
+
+        if (items.isEmpty()) {
+            val empty = TextView(this)
+            empty.text = "مفيش روابط سريعة لسه — ضيف واحد من تحت."
+            empty.setTextColor(Design.TEXT_DIM)
+            empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            box.addView(empty)
+        }
+
+        items.forEachIndexed { index, pair ->
+            val card = LinearLayout(this)
+            card.orientation = LinearLayout.VERTICAL
+            card.background = Design.surface(this, Design.SURFACE)
+            card.setPadding(dp(12), dp(10), dp(12), dp(10))
+
+            val name = TextView(this)
+            name.text = (index + 1).toString() + " · " + pair.first
+            name.setTextColor(Design.TEXT)
+            name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            card.addView(name)
+
+            val url = TextView(this)
+            url.text = pair.second
+            url.setTextColor(Design.TEXT_DIM)
+            url.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            card.addView(url)
+
+            val actions = LinearLayout(this)
+            actions.orientation = LinearLayout.HORIZONTAL
+            actions.setPadding(0, dp(8), 0, 0)
+            actions.addView(small("➡", Design.ACCENT) { quickOp("/quick/move?i=" + index + "&d=-1") }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            actions.addView(small("⬅", Design.ACCENT) { quickOp("/quick/move?i=" + index + "&d=1") }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            actions.addView(small("✎ تعديل", Design.TEXT) { editQuick(index, pair) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            actions.addView(small("✕ حذف", Design.DANGER) { quickOp("/quick/delete?i=" + index) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            card.addView(actions)
+
+            val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            params.bottomMargin = dp(8)
+            box.addView(card, params)
+        }
+
+        val addLabel = TextView(this)
+        addLabel.text = "＋ إضافة رابط سريع"
+        addLabel.setTextColor(Design.TEXT)
+        addLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+        addLabel.setPadding(0, dp(10), 0, dp(6))
+        box.addView(addLabel)
+
+        val nameField = field("الاسم", 0)
+        box.addView(nameField)
+        val urlField = field("الرابط مثل google.com", 0)
+        box.addView(urlField)
+        val addRow = LinearLayout(this)
+        addRow.orientation = LinearLayout.HORIZONTAL
+        addRow.setPadding(0, dp(8), 0, 0)
+        addRow.addView(button("إضافة للتلفزيون") {
+            val url = urlField.text.toString().trim()
+            if (url.isEmpty()) {
+                status("اكتب الرابط الأول")
+            } else {
+                quickOp("/quick/save?t=" + Remote.encode(nameField.text.toString()) + "&u=" + Remote.encode(url))
+            }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        box.addView(addRow)
+
+        val scroll = ScrollView(this)
+        scroll.addView(box)
+        AlertDialog.Builder(this)
+            .setTitle("مواقع سريعة على التلفزيون")
+            .setView(scroll)
+            .setPositiveButton("تمام", null)
+            .show()
+    }
+
+    private fun small(label: String, color: Int, onClick: () -> Unit): TextView {
+        val view = TextView(this)
+        view.text = label
+        view.setTextColor(color)
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        view.gravity = Gravity.CENTER
+        view.setPadding(dp(4), dp(10), dp(4), dp(10))
+        view.background = Design.surface(this, Design.SURFACE_HIGH, Design.RADIUS_CARD)
+        view.isClickable = true
+        view.setOnClickListener { onClick() }
+        return view
+    }
+
+    private fun quickOp(path: String) {
+        val target = remote
+        if (target == null) {
+            status("اتصل بالتلفزيون الأول")
+            return
+        }
+        worker.execute {
+            val result = target.control(path)
+            main.post {
+                if (result == null) status("التلفزيون مش واصل") else showQuickEditor()
+            }
+        }
+    }
+
+    private fun editQuick(index: Int, pair: Pair<String, String>) {
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(dp(16), dp(8), dp(16), dp(8))
+        val nameField = field("الاسم", 0)
+        nameField.setText(pair.first)
+        box.addView(nameField)
+        val urlField = field("الرابط", 0)
+        urlField.setText(pair.second)
+        box.addView(urlField)
+        AlertDialog.Builder(this)
+            .setTitle("تعديل " + (index + 1).toString())
+            .setView(box)
+            .setPositiveButton("حفظ") { _, _ ->
+                val url = urlField.text.toString().trim()
+                if (url.isEmpty()) {
+                    status("الرابط فاضي")
+                } else {
+                    quickOp("/quick/save?i=" + index + "&t=" + Remote.encode(nameField.text.toString()) + "&u=" + Remote.encode(url))
+                }
+            }
+            .setNegativeButton("إلغاء", null)
+            .show()
     }
 
     private fun status(text: String) {
