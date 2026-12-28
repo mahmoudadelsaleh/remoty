@@ -349,8 +349,8 @@ class MainActivity : Activity() {
         val pageRow = LinearLayout(this)
         pageRow.orientation = LinearLayout.HORIZONTAL
         pageRow.gravity = Gravity.CENTER_HORIZONTAL
-        pageRow.addView(pagePad("▲ صفحة") { key("pageup") }, { key("top") })
-        pageRow.addView(pagePad("▼ صفحة") { key("pagedown") }, { key("bottom") })
+        pageRow.addView(pagePad("▲ صفحة", { key("pageup") }, { key("top") }))
+        pageRow.addView(pagePad("▼ صفحة", { key("pagedown") }, { key("bottom") }))
         root.addView(pageRow)
 
         val arrowsRow = LinearLayout(this)
