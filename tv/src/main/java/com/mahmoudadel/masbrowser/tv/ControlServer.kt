@@ -22,6 +22,7 @@ class ControlServer(
         fun key(name: String)
         fun text(value: String)
         fun open(url: String)
+        fun page(): String
     }
 
     @Volatile
@@ -86,6 +87,10 @@ class ControlServer(
             }
             val body = readBody(input, length)
             val path = target.substringBefore('?')
+            if (method == "GET" && (path == "/" || path == "/index.html" || path == "/qr")) {
+                sendRaw(socket, 200, "text/html; charset=utf-8", handler.page())
+                return
+            }
             val queryPin = if (target.contains("pin=")) target.substringAfter("pin=").substringBefore('&') else ""
             val effectivePin = if (givenPin.isNotEmpty()) givenPin else queryPin
 
@@ -162,9 +167,13 @@ class ControlServer(
     }
 
     private fun send(socket: Socket, code: Int, body: String) {
+        sendRaw(socket, code, "application/json; charset=utf-8", body)
+    }
+
+    private fun sendRaw(socket: Socket, code: Int, contentType: String, body: String) {
         val bytes = body.toByteArray(Charsets.UTF_8)
         val head = "HTTP/1.1 " + code + " " + (if (code == 200) "OK" else "ERR") + "\r\n" +
-            "Content-Type: application/json; charset=utf-8\r\n" +
+            "Content-Type: " + contentType + "\r\n" +
             "Content-Length: " + bytes.size + "\r\n" +
             "Access-Control-Allow-Origin: *\r\n" +
             "Access-Control-Allow-Headers: X-Pin, Content-Type\r\n" +

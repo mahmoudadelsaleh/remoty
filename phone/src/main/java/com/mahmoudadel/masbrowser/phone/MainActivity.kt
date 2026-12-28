@@ -1,6 +1,7 @@
 package com.mahmoudadel.masbrowser.phone
 
 import android.app.Activity
+import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.Color
 import android.os.Bundle
@@ -35,6 +36,7 @@ class MainActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private var remote: Remote? = null
     private var sending = false
+    private val scanRequest = 21
 
     private val sendText = Runnable {
         val target = remote
@@ -99,6 +101,7 @@ class MainActivity : Activity() {
         actions.setPadding(0, dp(10), 0, dp(10))
         actions.addView(button("اتصال") { connect(false) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         actions.addView(button("بحث في الشبكة") { discover() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        actions.addView(button("امسح QR") { scan() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(actions)
 
         statusView = TextView(this)
@@ -260,6 +263,32 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun scan() {
+        startActivityForResult(Intent(this, ScanActivity::class.java), scanRequest)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == scanRequest && resultCode == RESULT_OK) {
+            val payload = data?.getStringExtra(ScanActivity.EXTRA_PAYLOAD) ?: return
+            applyPayload(payload)
+        }
+    }
+
+    private fun applyPayload(payload: String) {
+        val match = Regex("^(?:masbrowser|http)://([^:/\\s]+):(\\d+)/pin/(\\d+)").find(payload.trim())
+        if (match == null) {
+            status("الـ QR ده مش بتاع Mas Browser")
+            return
+        }
+        ipField.setText(match.groupValues[1])
+        portField.setText(match.groupValues[2])
+        pinField.setText(match.groupValues[3])
+        status("اتقري الـ QR — بجرب الاتصال…")
+        connect(false)
     }
 
     private fun discover() {

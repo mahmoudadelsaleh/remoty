@@ -56,6 +56,7 @@ class MainActivity : Activity() {
     private lateinit var chrome: Chrome
 
     private var panel: View? = null
+    private var qrOverlay: View? = null
     private var fullscreenView: View? = null
     private var currentUrl: String = Wire.HOME_URL
     private var pointerMode = false
@@ -285,9 +286,17 @@ class MainActivity : Activity() {
         builder.append(".card .t{font-size:24px;margin-bottom:6px}.card .u{color:#8a93a3;font-size:15px;word-break:break-all}")
         builder.append(".note{margin-top:34px;background:#1a1410;border:1px solid #4a3520;color:#f0c48a;padding:18px 22px;border-radius:14px;font-size:19px;line-height:1.6}")
         builder.append(".hint{margin-top:16px;color:#8a93a3;font-size:17px}")
+        builder.append(".pair{display:flex;align-items:center;gap:26px;background:#151c26;border:2px solid #1f2a38;border-radius:20px;padding:20px 26px;margin-bottom:26px;width:max-content}")
+        builder.append(".pair img{width:300px;height:300px;background:#fff;border-radius:12px;padding:8px}")
+        builder.append(".pair .pt{font-size:26px;margin-bottom:10px}.pair .pin{font-size:34px;letter-spacing:6px;color:#4da3ff}")
+        builder.append(".pair .addr{color:#8a93a3;font-size:17px;margin-top:8px}")
         builder.append("</style></head><body><div class=\"wrap\">")
         builder.append("<h1>Mas Browser</h1>")
         builder.append("<div class=\"sub\">متصفح التلفزيون — تحكم من الموبايل على نفس الشبكة</div>")
+        builder.append("<div class=\"pair\"><img src=\"" + Qr.dataUri(controlPayload(), 420) + "\" alt=\"QR\">")
+        builder.append("<div><div class=\"pt\">امسح الكود بالموبايل</div>")
+        builder.append("<div class=\"pin\">PIN " + store.pin() + "</div>")
+        builder.append("<div class=\"addr\">" + localIp() + ":" + Wire.CONTROL_PORT + "</div></div></div>")
         builder.append("<div class=\"grid\">")
         for (site in top) builder.append(card(site.title, site.url))
         for (pair in fixed) {
@@ -444,6 +453,10 @@ class MainActivity : Activity() {
         val code = event.keyCode
         val down = event.action == KeyEvent.ACTION_DOWN
         if (down) {
+            if (qrOverlay != null && (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE)) {
+                closeQrOverlay()
+                return true
+            }
             if (panel != null && (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE)) {
                 closePanel()
                 return true
@@ -470,6 +483,10 @@ class MainActivity : Activity() {
     }
 
     private fun handleBack() {
+        if (qrOverlay != null) {
+            closeQrOverlay()
+            return
+        }
         if (panel != null) {
             closePanel()
             return
@@ -574,6 +591,7 @@ class MainActivity : Activity() {
                     web.reload()
                     closePanel()
                 }
+                row(list, "QR كبير للموبايل", "امسحه بكاميرا الموبايل من الكنبة") { showQrOverlay() }
                 row(list, "PIN جديد للموبايل", "التحكم: " + localIp() + ":" + Wire.CONTROL_PORT) {
                     store.rotatePin()
                     updatePin()
@@ -634,6 +652,81 @@ class MainActivity : Activity() {
         val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         params.bottomMargin = dp(8)
         parent.addView(item, params)
+    }
+
+    private fun controlPayload(): String = Qr.payload(localIp(), Wire.CONTROL_PORT, store.pin())
+
+    private fun showQrOverlay() {
+        closePanel()
+        closeQrOverlay()
+        val box = FrameLayout(this)
+        box.setBackgroundColor(0xFF0B0F14.toInt())
+        val column = LinearLayout(this)
+        column.orientation = LinearLayout.VERTICAL
+        column.gravity = Gravity.CENTER_HORIZONTAL
+        column.setPadding(dp(40), dp(28), dp(40), dp(28))
+
+        val title = TextView(this)
+        title.text = "امسح الكود بكاميرا الموبايل"
+        title.setTextColor(Color.WHITE)
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
+        title.setPadding(0, 0, 0, dp(14))
+        column.addView(title)
+
+        val qr = android.widget.ImageView(this)
+        val bitmap = Qr.bitmap(controlPayload(), 720)
+        if (bitmap != null) qr.setImageBitmap(bitmap)
+        qr.scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+        qr.setBackgroundColor(Color.WHITE)
+        column.addView(qr, LinearLayout.LayoutParams(dp(430), dp(430)))
+
+        val pin = TextView(this)
+        pin.text = "PIN " + store.pin() + "   ·   " + localIp() + ":" + Wire.CONTROL_PORT
+        pin.setTextColor(0xFF4DA3FF.toInt())
+        pin.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
+        pin.setPadding(0, dp(16), 0, 0)
+        column.addView(pin)
+
+        val hint = TextView(this)
+        hint.text = "أو اكتب العنوان والـ PIN في تطبيق الموبايل — اضغط رجوع للإغلاق"
+        hint.setTextColor(0xFF8A93A3.toInt())
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+        hint.setPadding(0, dp(10), 0, 0)
+        column.addView(hint)
+
+        box.addView(column, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        root.addView(box, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        qrOverlay = box
+        hint.isFocusable = true
+        hint.requestFocus()
+    }
+
+    private fun closeQrOverlay() {
+        val view = qrOverlay ?: return
+        root.removeView(view)
+        qrOverlay = null
+        web.requestFocus()
+    }
+
+    private fun controlPage(): String {
+        val pin = store.pin()
+        val host = localIp()
+        val uri = Qr.dataUri(Qr.payload(host, Wire.CONTROL_PORT, pin), 480)
+        val builder = StringBuilder()
+        builder.append("<!doctype html><html dir=\"rtl\" lang=\"ar\"><head><meta charset=\"utf-8\">")
+        builder.append("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Mas Browser</title>")
+        builder.append("<style>body{background:#0b0f14;color:#e8edf5;font-family:sans-serif;margin:0;padding:26px;text-align:center}")
+        builder.append("h2{font-size:22px;margin:0 0 14px}img{width:250px;height:250px;background:#fff;border-radius:14px;padding:10px}")
+        builder.append(".pin{font-size:34px;letter-spacing:6px;margin:16px 0 6px;color:#4da3ff}")
+        builder.append(".url{color:#8a93a3;font-size:16px}")
+        builder.append(".note{margin-top:20px;color:#8a93a3;font-size:14px;line-height:1.8}</style></head><body>")
+        builder.append("<h2>Mas Browser</h2>")
+        builder.append("<img src=\"" + uri + "\" alt=\"QR\">")
+        builder.append("<div class=\"pin\">PIN " + pin + "</div>")
+        builder.append("<div class=\"url\">" + host + ":" + Wire.CONTROL_PORT + "</div>")
+        builder.append("<div class=\"note\">افتح تطبيق Mas Browser على الموبايل واضغط «امسح QR»، أو اكتب الـ IP والـ PIN يدويًا.</div>")
+        builder.append("</body></html>")
+        return builder.toString()
     }
 
     private fun toggleBookmarkHere() {
@@ -762,6 +855,8 @@ class MainActivity : Activity() {
         override fun open(url: String) {
             runOnUiThread { load(url) }
         }
+
+        override fun page(): String = controlPage()
     }
 
     private fun stateJson(): JSONObject {
