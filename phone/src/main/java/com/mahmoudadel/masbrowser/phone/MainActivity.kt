@@ -31,7 +31,7 @@ class MainActivity : Activity() {
     private lateinit var portField: EditText
     private lateinit var statusView: TextView
     private lateinit var textField: EditText
-    private lateinit var urlField: EditText
+    private lateinit var smartField: EditText
 
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -171,13 +171,18 @@ class MainActivity : Activity() {
 
         root.addView(spacer(dp(12)))
 
-        val urlRow = LinearLayout(this)
-        urlRow.orientation = LinearLayout.HORIZONTAL
-        urlField = field("افتح موقع على التلفزيون", 0)
-        urlRow.addView(urlField, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val open = button("افتح") { openUrl() }
-        urlRow.addView(open, LinearLayout.LayoutParams(dp(90), ViewGroup.LayoutParams.WRAP_CONTENT))
-        root.addView(urlRow)
+        val smartRow = LinearLayout(this)
+        smartRow.orientation = LinearLayout.HORIZONTAL
+        smartField = field("عنوان موقع، IP:بورت، أو كلام تبحث عنه", 0)
+        smartRow.addView(smartField, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        smartRow.addView(button("افتح") { smartOpen() }, LinearLayout.LayoutParams(dp(84), ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(smartRow)
+
+        val smartRow2 = LinearLayout(this)
+        smartRow2.orientation = LinearLayout.HORIZONTAL
+        smartRow2.addView(button("حفظ كرابط سريع") { saveQuickLink() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        smartRow2.addView(button("خروج") { confirmExit() }, LinearLayout.LayoutParams(dp(84), ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(smartRow2)
 
         val hint = TextView(this)
         hint.text = "لو الشاشة بتاعة التلفزيون بتقول \"اضغط على خانة الكتابة\"، اضغط عليها بالريموت الأول وبعدين اكتب من هنا."
@@ -496,15 +501,84 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun openUrl() {
-        val target = remote ?: return
-        val raw = Digits.latin(urlField.text.toString().trim())
-        if (raw.isEmpty()) return
-        val url = if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "https://" + raw
-        worker.execute {
-            val result = target.control("/url?v=" + Remote.encode(url))
-            main.post { noteResult(result, "فتح الموقع") }
+    private fun smartOpen() {
+        val target = remote
+        if (target == null) {
+            status("اتصل بالتلفزيون الأول")
+            return
         }
+        val raw = Digits.latin(smartField.text.toString().trim())
+        if (raw.isEmpty()) {
+            status("اكتب عنوان أو كلام تبحث عنه")
+            return
+        }
+        status(if (looksLikeAddress(raw)) "بفتح على التلفزيون…" else "ببحث على التلفزيون…")
+        worker.execute {
+            // The TV applies the same rule as its own address bar, so the two always agree.
+            val result = target.control("/url?v=" + Remote.encode(raw))
+            main.post { noteResult(result, "الأمر") }
+        }
+    }
+
+    private fun looksLikeAddress(text: String): Boolean {
+        if (text.contains(" ")) return false
+        if (text.startsWith("http://") || text.startsWith("https://")) return true
+        val hostPart = text.substringBefore('/')
+        if (hostPart.isEmpty()) return false
+        val host = hostPart.substringBefore(':')
+        if (isIpAddress(host)) return true
+        if (hostPart.contains(':') && hostPart.substringAfter(':').toIntOrNull() != null) return true
+        return host.contains(".") && !host.startsWith(".") && !host.endsWith(".")
+    }
+
+    private fun isIpAddress(host: String): Boolean {
+        val parts = host.split(".")
+        if (parts.size != 4) return false
+        for (part in parts) {
+            val value = part.toIntOrNull() ?: return false
+            if (value < 0 || value > 255) return false
+        }
+        return true
+    }
+
+    private fun saveQuickLink() {
+        val target = remote
+        if (target == null) {
+            status("اتصل بالتلفزيون الأول")
+            return
+        }
+        val raw = Digits.latin(smartField.text.toString().trim())
+        if (raw.isEmpty()) {
+            status("اكتب عنوان الأول وبعدين احفظه")
+            return
+        }
+        worker.execute {
+            val result = target.control("/quick/save?v=" + Remote.encode(raw) + "&t=" + Remote.encode(raw))
+            main.post {
+                if (result == null) {
+                    status("مش واصل — التلفزيون مقفول أو الشبكة اتقطعت")
+                } else if (result.optString("error") == "blocked") {
+                    status("التلفزيون فصل التحكم. من القائمة على التلفزيون: «اسمح للكل تاني»")
+                } else {
+                    status("اتحفظ كرابط سريع على الرئيسية")
+                }
+            }
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        // Back never leaves the app: the exit button is the only way out.
+        status("رجوع مش بيقفل التطبيق — للخروج استخدم زرار «خروج»")
+    }
+
+    private fun confirmExit() {
+        AlertDialog.Builder(this)
+            .setTitle("تقفل التطبيق؟")
+            .setMessage("التحكم في التلفزيون هيقف لحد ما تفتحه تاني.")
+            .setPositiveButton("خروج") { _, _ -> finish() }
+            .setNegativeButton("إلغاء", null)
+            .show()
     }
 
     private fun noteResult(result: JSONObject?, what: String) {

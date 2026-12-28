@@ -611,13 +611,8 @@ class MainActivity : Activity() {
             loadHome()
             return
         }
-        val now = System.currentTimeMillis()
-        if (now - lastBackAt < 2000) {
-            finish()
-            return
-        }
-        lastBackAt = now
-        showStatus("اضغط رجوع مرة تانية للخروج من التطبيق", false)
+        // Back never leaves the app: the menu has an explicit exit with a confirmation.
+        showStatus("رجوع مش بيقفل التطبيق — للخروج: القائمة ☰ ← خروج من التطبيق", false)
     }
 
     private fun sendKey(code: Int) {
@@ -684,6 +679,7 @@ class MainActivity : Activity() {
                 row(list, "روابط سريعة", "اللي يظهر على الرئيسية") { showPanel(PANEL_QUICK) }
                 row(list, "IPTV — القنوات", "قوائم التشغيل والقنوات المفضلة") { openIptv() }
                 row(list, "حول التطبيق", "محمود عادل · الإصدار " + Wire.APP_VERSION) { showAbout() }
+                row(list, "خروج من التطبيق", "بيقفل المتصفح — بس بعد تأكيد") { confirmExit() }
                 row(list, "السجل", "آخر المواقع") { showPanel(PANEL_HISTORY) }
                 row(list, "التحميلات ⬇", "الملفات اللي نزلت") { showPanel(PANEL_DOWNLOADS) }
                 row(list, if (pointerMode) "وضع المؤشر: شغال" else "وضع المؤشر: مقفول", "للصفحات اللي محتاجة ماوس") { togglePointer() }
@@ -791,6 +787,41 @@ class MainActivity : Activity() {
         val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         params.bottomMargin = dp(8)
         parent.addView(item, params)
+    }
+
+    private fun confirmExit() {
+        closePanel()
+        closeDialog()
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setBackgroundColor(0xFF0E131A.toInt())
+        box.setPadding(dp(44), dp(28), dp(44), dp(28))
+
+        val title = TextView(this)
+        title.text = "تقفل Mas Browser؟"
+        title.setTextColor(Color.WHITE)
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 23f)
+        box.addView(title)
+
+        val note = TextView(this)
+        note.text = "التحميلات اللي شغالة هتوقف، والتحكم من الموبايل هيقف."
+        note.setTextColor(0xFFB9C4D4.toInt())
+        note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+        note.setPadding(0, dp(8), 0, 0)
+        box.addView(note)
+
+        val actions = LinearLayout(this)
+        actions.orientation = LinearLayout.HORIZONTAL
+        actions.setPadding(0, dp(16), 0, 0)
+        actions.addView(chip("خروج") { finish() })
+        actions.addView(chip("إلغاء") { closeDialog() })
+        box.addView(actions)
+
+        val overlay = FrameLayout(this)
+        overlay.setBackgroundColor(0xE6000000.toInt())
+        overlay.addView(box, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        root.addView(overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        dialog = overlay
     }
 
     private fun showAbout() {
@@ -1245,6 +1276,37 @@ class MainActivity : Activity() {
         override fun moveFavorite(url: String, delta: Int) {
             runOnUiThread { store.moveBookmarkByUrl(url, delta) }
         }
+
+        override fun quickLinks(): JSONObject = quickLinksJson()
+
+        override fun saveQuick(title: String, url: String) {
+            runOnUiThread { store.saveQuick(-1, title, Digits.latin(url)) }
+        }
+    }
+
+    private fun quickLinksJson(): JSONObject {
+        if (Looper.myLooper() == Looper.getMainLooper()) return buildQuickLinks()
+        var out: JSONObject? = null
+        val latch = CountDownLatch(1)
+        runOnUiThread {
+            out = buildQuickLinks()
+            latch.countDown()
+        }
+        latch.await(2, TimeUnit.SECONDS)
+        return out ?: JSONObject()
+    }
+
+    private fun buildQuickLinks(): JSONObject {
+        val items = org.json.JSONArray()
+        for (site in store.quickLinks()) {
+            val entry = JSONObject()
+            entry.put("u", site.url)
+            entry.put("t", site.title)
+            items.put(entry)
+        }
+        val json = JSONObject()
+        json.put("items", items)
+        return json
     }
 
     private fun stateJson(): JSONObject {
