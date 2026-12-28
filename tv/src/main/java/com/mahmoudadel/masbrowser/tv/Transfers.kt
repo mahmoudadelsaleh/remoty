@@ -72,6 +72,76 @@ object Transfers {
         return if (cleaned.isBlank()) "upload.apk" else cleaned.take(80)
     }
 
+    fun received(context: Context): List<File> =
+        receivedDir(context).listFiles()?.sortedByDescending { it.lastModified() } ?: emptyList()
+
+    data class ApkInfo(val packageName: String, val versionName: String, val label: String)
+
+    /** What the file actually is, read from the APK itself, or null when it is not a valid one. */
+    fun apkInfo(context: Context, file: File): ApkInfo? {
+        if (!file.exists() || file.length() <= 0L) return null
+        return try {
+            val pm = context.packageManager
+            val info = pm.getPackageArchiveInfo(file.absolutePath, android.content.pm.PackageManager.GET_ACTIVITIES) ?: return null
+            val app = info.applicationInfo ?: return null
+            app.sourceDir = file.absolutePath
+            app.publicSourceDir = file.absolutePath
+            val label = try {
+                app.loadLabel(pm).toString()
+            } catch (t: Throwable) {
+                info.packageName
+            }
+            ApkInfo(info.packageName, info.versionName ?: "?", label)
+        } catch (t: Throwable) {
+            null
+        }
+    }
+
+    /** A name that says what the file is, when the phone's name arrived cut short. */
+    fun tidyName(context: Context, file: File): File {
+        val lower = file.name.lowercase(Locale.US)
+        val poor = !lower.endsWith(".apk") || file.name.length < 8
+        if (!poor) return file
+        val info = apkInfo(context, file) ?: return file
+        val target = File(file.parentFile, safeName(info.label + "-" + info.versionName + ".apk"))
+        return try {
+            if (file.renameTo(target)) target else file
+        } catch (t: Throwable) {
+            file
+        }
+    }
+
+    fun openFile(context: Context, file: File): String? {
+        if (!file.exists()) return "الملف مش موجود"
+        val lower = file.name.lowercase(Locale.US)
+        val mime = when {
+            lower.endsWith(".apk") -> "application/vnd.android.package-archive"
+            lower.endsWith(".pdf") -> "application/pdf"
+            lower.endsWith(".jpg") || lower.endsWith(".jpeg") -> "image/jpeg"
+            lower.endsWith(".png") -> "image/png"
+            lower.endsWith(".mp4") -> "video/mp4"
+            lower.endsWith(".mp3") -> "audio/mpeg"
+            else -> "*/*"
+        }
+        return try {
+            val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".files", file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mime)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            null
+        } catch (t: Throwable) {
+            "مش قادر أفتح الملف: " + (t.message ?: "خطأ")
+        }
+    }
+
+    fun delete(file: File): Boolean = try {
+        file.delete()
+    } catch (t: Throwable) {
+        false
+    }
+
     // endregion
 
     // region install

@@ -989,15 +989,19 @@ class MainActivity : Activity() {
     }
 
     private fun displayName(uri: android.net.Uri): String {
-        var name = "file"
+        var name = ""
         try {
             contentResolver.query(uri, null, null, null, null)?.use { cursor ->
                 val index = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                if (index >= 0 && cursor.moveToFirst()) name = cursor.getString(index) ?: name
+                if (index >= 0 && cursor.moveToFirst()) name = cursor.getString(index) ?: ""
             }
         } catch (ignored: Exception) {
         }
-        return name
+        val clean = name.trim()
+        // Some pickers hand back a cut name like "d.apk"; the TV would then store junk.
+        if (clean.length >= 6 && clean.contains('.')) return clean
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(java.util.Date())
+        return "mas-app-" + stamp + ".apk"
     }
 
     private fun upload(uri: android.net.Uri, name: String, password: String) {

@@ -5,6 +5,8 @@ import java.util.Locale
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.DownloadManager
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
@@ -78,6 +80,9 @@ class MainActivity : Activity() {
     private var lastBackAt = 0L
     private var control: ControlServer? = null
     private var uploads: UploadServer? = null
+    private var installMessage: String? = null
+    private var installPackage: String? = null
+    private var packageWatcher: BroadcastReceiver? = null
     private var lastReceived: java.io.File? = null
     private var downloadId = -1L
     private var downloadName = ""
@@ -104,6 +109,13 @@ class MainActivity : Activity() {
         main.removeCallbacks(diagTick)
         control?.stop()
         uploads?.stop()
+        packageWatcher?.let {
+            try {
+                unregisterReceiver(it)
+            } catch (t: Throwable) {
+            }
+        }
+        packageWatcher = null
         Discovery.unregister()
         super.onDestroy()
     }
@@ -1380,23 +1392,43 @@ class MainActivity : Activity() {
             Transfers.rotatePassword(this)
             showPanel(PANEL_FILES)
         }
-        row(list, "استقبال ملفات من الموبايل", "المستقبل شغال على البورت " + Transfers.UPLOAD_PORT) {
-            showStatus("من الموبايل: «إرسال ملف للتلفزيون» واكتب كلمة السر " + Transfers.password(this), false)
-        }
-        if (!Transfers.canInstall(this)) {
-            row(list, "لازم تسمح بالتثبيت", "إعدادات ← تثبيت تطبيقات غير معروفة") {
+
+        if (Transfers.canInstall(this)) {
+            row(list, "التثبيت مسموح ✓", "تقدر تثبت أي APK من القايمة تحت") {
+                showStatus("التثبيت مسموح — دوس تثبيت جنب أي ملف", false)
+            }
+        } else {
+            row(list, "افتح إعدادات التثبيت", "التثبيت مقفول دلوقتي — اسمح لـ Mas Browser وارجع") {
                 Transfers.openInstallSettings(this)
             }
         }
-        val pending = lastReceived
-        if (pending != null && pending.exists()) {
-            row(list, "تثبيت " + pending.name, Transfers.sizeLabel(pending.length()) + " · وصل من الموبايل") {
-                val error = Transfers.installFile(this, pending)
-                if (error != null) showStatus(error, false)
-            }
+
+        val message = installMessage
+        if (!message.isNullOrBlank()) {
+            val line = TextView(this)
+            line.text = message
+            line.setTextColor(
+                when {
+                    message.startsWith("تم") -> Design.SUCCESS
+                    message.startsWith("فشل") || message.contains("مش APK") || message.contains("مقفول") -> Design.DANGER
+                    else -> Design.ACCENT
+                }
+            )
+            line.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
+            line.setPadding(dp(6), dp(4), dp(6), dp(14))
+            list.addView(line)
+        }
+
+        val received = Transfers.received(this)
+        if (received.isEmpty()) {
+            row(list, "مفيش ملفات وصلت لسه", "من الموبايل: إرسال ملف للتلفزيون · البورت " + Transfers.UPLOAD_PORT) { closePanel() }
+        } else {
+            sectionLabel(list, "ملفات وصلت من الموبايل")
+            for (file in received.take(12)) fileCard(list, file)
         }
 
         val downloads = Transfers.downloads(this)
+        sectionLabel(list, "تحميلات المتصفح · مجلد Download/Mas Browser")
         if (downloads.length() == 0) {
             row(list, "مفيش تحميلات لسه", "أي ملف تنزله من المتصفح يظهر هنا") { closePanel() }
             return
@@ -1411,11 +1443,99 @@ class MainActivity : Activity() {
             val mime = entry.optString("mime")
             val sub = Transfers.sizeLabel(size) + " · " + Transfers.dateLabel(date) + " · " + Transfers.statusLabel(status)
             val isApk = name.lowercase(Locale.US).endsWith(".apk")
-            row(list, name, sub) {
+            val card = LinearLayout(this)
+            card.orientation = LinearLayout.VERTICAL
+            card.background = Design.surface(this, Design.SURFACE)
+            card.setPadding(dp(20), dp(14), dp(20), dp(12))
+            val title = TextView(this)
+            title.text = name
+            title.setTextColor(Design.TEXT)
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
+            card.addView(title)
+            val line = TextView(this)
+            line.text = sub
+            line.setTextColor(Design.TEXT_DIM)
+            line.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            card.addView(line)
+            val actions = LinearLayout(this)
+            actions.orientation = LinearLayout.HORIZONTAL
+            actions.setPadding(0, dp(10), 0, 0)
+            if (isApk) {
+                actions.addView(smallChip("تثبيت", Design.ACCENT) {
+                    installMessage = "جاري التثبيت: " + name + " — أكّد على الشاشة"
+                    val error = installDownloaded(id)
+                    if (error != null) installMessage = "فشل التثبيت: " + error
+                    showPanel(PANEL_FILES)
+                })
+            }
+            actions.addView(smallChip("فتح") {
                 val error = if (isApk) installDownloaded(id) else Transfers.openDownload(this, id, mime)
                 if (error != null) showStatus(error, false)
-            }
+            })
+            card.addView(actions)
+            val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            params.bottomMargin = dp(10)
+            list.addView(card, params)
         }
+    }
+
+    private fun sectionLabel(parent: LinearLayout, text: String) {
+        val label = TextView(this)
+        label.text = text
+        label.setTextColor(Design.TEXT_DIM)
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        label.setPadding(dp(4), dp(16), dp(4), dp(10))
+        parent.addView(label)
+    }
+
+    private fun fileCard(parent: LinearLayout, file: File) {
+        val card = LinearLayout(this)
+        card.orientation = LinearLayout.VERTICAL
+        card.background = Design.surface(this, Design.SURFACE)
+        card.setPadding(dp(20), dp(14), dp(20), dp(12))
+
+        val info = Transfers.apkInfo(this, file)
+        val title = TextView(this)
+        title.text = file.name
+        title.setTextColor(Design.TEXT)
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
+        card.addView(title)
+
+        val bits = ArrayList<String>()
+        bits.add(Transfers.sizeLabel(file.length()))
+        bits.add(Transfers.dateLabel(file.lastModified()))
+        if (info != null) {
+            bits.add(info.label + " " + info.versionName + " · " + info.packageName)
+        } else {
+            bits.add("مش APK صالح")
+        }
+        val line = TextView(this)
+        line.text = bits.joinToString(" · ")
+        line.setTextColor(Design.TEXT_DIM)
+        line.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        card.addView(line)
+
+        val actions = LinearLayout(this)
+        actions.orientation = LinearLayout.HORIZONTAL
+        actions.setPadding(0, dp(10), 0, 0)
+        if (file.name.lowercase(Locale.US).endsWith(".apk")) {
+            actions.addView(smallChip("تثبيت", Design.ACCENT) { startInstall(file) })
+        }
+        actions.addView(smallChip("فتح") {
+            val error = Transfers.openFile(this, file)
+            if (error != null) showStatus(error, false)
+        })
+        actions.addView(smallChip("حذف", Design.DANGER) {
+            Transfers.delete(file)
+            if (lastReceived?.absolutePath == file.absolutePath) lastReceived = null
+            installMessage = null
+            showPanel(PANEL_FILES)
+        })
+        card.addView(actions)
+
+        val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        params.bottomMargin = dp(10)
+        parent.addView(card, params)
     }
 
     private fun installDownloaded(id: Long): String? {
@@ -1477,6 +1597,80 @@ class MainActivity : Activity() {
         } catch (t: Throwable) {
             showStatus("التحميل فشل: " + (t.message ?: "خطأ"), false)
         }
+    }
+
+    private fun watchInstalls() {
+        if (packageWatcher != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: android.content.Context?, intent: Intent?) {
+                val pkg = intent?.data?.schemeSpecificPart ?: return
+                if (pkg != installPackage) return
+                val version = try {
+                    packageManager.getPackageInfo(pkg, 0).versionName
+                } catch (t: Throwable) {
+                    "?"
+                }
+                installPackage = null
+                installMessage = "تم تثبيت " + pkg + " — الإصدار " + version
+                showStatus(installMessage ?: "", false)
+                if (panelKind == PANEL_FILES) showPanel(PANEL_FILES)
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REPLACED)
+            addDataScheme("package")
+        }
+        try {
+            registerReceiver(receiver, filter)
+            packageWatcher = receiver
+        } catch (t: Throwable) {
+            Log.w("MasBrowserTv/Files", "cannot watch installs", t)
+        }
+    }
+
+    private fun startInstall(file: File) {
+        if (!file.exists()) {
+            installMessage = "الملف مش موجود"
+            refreshFiles()
+            return
+        }
+        if (!file.name.lowercase(Locale.US).endsWith(".apk")) {
+            installMessage = "الملف ده مش APK: " + file.name
+            refreshFiles()
+            return
+        }
+        val info = Transfers.apkInfo(this, file)
+        if (info == null) {
+            installMessage = "الملف مش APK صالح أو ناقص (" + Transfers.sizeLabel(file.length()) + ") — جرّب ترسله تاني"
+            refreshFiles()
+            return
+        }
+        if (!Transfers.canInstall(this)) {
+            installMessage = "التثبيت مقفول: اسمح لـ Mas Browser بتثبيت التطبيقات الأول"
+            refreshFiles()
+            return
+        }
+        installPackage = info.packageName
+        installMessage = "جاري التثبيت: " + info.label + " " + info.versionName + " — أكّد على الشاشة"
+        refreshFiles()
+        val error = Transfers.installFile(this, file)
+        if (error != null) {
+            installPackage = null
+            installMessage = "فشل التثبيت: " + error
+            refreshFiles()
+            return
+        }
+        main.postDelayed({
+            if (installPackage == info.packageName) {
+                installMessage = "لسه مستني تأكيد التثبيت على الشاشة: " + info.label
+                if (panelKind == PANEL_FILES) showPanel(PANEL_FILES)
+            }
+        }, 180000)
+    }
+
+    private fun refreshFiles() {
+        if (panelKind == PANEL_FILES) showPanel(PANEL_FILES)
     }
 
     private fun watchDownload() {
@@ -1544,12 +1738,21 @@ class MainActivity : Activity() {
         uploads?.stop()
         uploads = UploadServer(this, Transfers.UPLOAD_PORT) { file ->
             runOnUiThread {
-                lastReceived = file
-                showStatus("وصل ملف من الموبايل: " + file.name + " — من «الملفات» تقدر تثبته", false)
-                showPanel(PANEL_FILES)
+                val tidy = Transfers.tidyName(this, file)
+                lastReceived = tidy
+                val info = Transfers.apkInfo(this, tidy)
+                val detail = if (info != null) {
+                    " · " + info.label + " " + info.versionName + " (" + info.packageName + ")"
+                } else {
+                    " · مش APK"
+                }
+                installMessage = "وصل من الموبايل: " + tidy.name + detail
+                showStatus("وصل ملف: " + tidy.name + detail, false)
+                if (panelKind == PANEL_FILES) showPanel(PANEL_FILES)
             }
         }.also { it.start() }
         Discovery.register(this, Wire.CONTROL_PORT)
+        watchInstalls()
     }
 
     private val controlHandler = object : ControlServer.Handler {
