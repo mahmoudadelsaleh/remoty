@@ -151,12 +151,11 @@ class MainActivity : Activity() {
         pager.addView(pagerContent, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT)
         root.addView(pager, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        // Pages run left to right with the first tab at the right end, so a drag to the right
-        // always brings in the tab that sits visually to its left.
-        pagerContent.layoutDirection = View.LAYOUT_DIRECTION_LTR
-        pagerContent.addView(page(filesPage()))
-        pagerContent.addView(page(quickPage()))
+        // Pages sit side by side in the same order as the pills. The content follows the
+        // finger, so a pull to the right drags the page that sits on the left into view.
         pagerContent.addView(page(controlPage()))
+        pagerContent.addView(page(quickPage()))
+        pagerContent.addView(page(filesPage()))
 
         pager.post { sizePages() }
         pager.setOnTouchListener { _, event ->
@@ -194,9 +193,9 @@ class MainActivity : Activity() {
         goToPage(slotToTab(slot), true)
     }
 
-    private fun slotToTab(slot: Int): Int = (pageTitles.size - 1 - slot).coerceIn(0, pageTitles.size - 1)
+    private fun slotToTab(slot: Int): Int = slot.coerceIn(0, pageTitles.size - 1)
 
-    private fun tabToSlot(tab: Int): Int = pageTitles.size - 1 - tab
+    private fun tabToSlot(tab: Int): Int = tab.coerceIn(0, pageTitles.size - 1)
 
     private fun goToPage(index: Int, smooth: Boolean) {
         currentPage = index.coerceIn(0, pageTitles.size - 1)
