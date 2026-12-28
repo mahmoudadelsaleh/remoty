@@ -82,6 +82,22 @@ class Store(context: Context) {
             prefs.edit().putBoolean("chrome_tabs", value).apply()
         }
 
+    /** Per-site zoom, keyed by host. Zero means "use the default". */
+    private fun zoomObject(): JSONObject = try {
+        JSONObject(prefs.getString("zoom_sites", "{}") ?: "{}")
+    } catch (t: Throwable) {
+        JSONObject()
+    }
+
+    fun zoomFor(host: String): Int = if (host.isBlank()) 0 else zoomObject().optInt(host, 0)
+
+    fun setZoomFor(host: String, percent: Int) {
+        if (host.isBlank()) return
+        val obj = zoomObject()
+        if (percent <= 0) obj.remove(host) else obj.put(host, percent)
+        prefs.edit().putString("zoom_sites", obj.toString()).apply()
+    }
+
     /** Text zoom for pages, in percent. */
     var textZoom: Int
         get() = prefs.getInt("text_zoom", 100)

@@ -64,7 +64,11 @@ class MainActivity : Activity() {
     private var tabSeq = 0
 
     /** One tab is one WebView with its own title and address. */
-    private data class Tab(val id: Int, var web: WebView, var title: String, var url: String)
+    private data class Tab(val id: Int, var web: WebView, var title: String, var url: String, var zoom: Int = 0)
+
+    /** 25% to 400%, stepped like a desktop browser. */
+    private val zoomSteps = listOf(25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 350, 400)
+    private var zoomChip: TextView? = null
     private lateinit var address: EditText
     private lateinit var statusView: TextView
     private lateinit var pinView: TextView
@@ -190,6 +194,9 @@ class MainActivity : Activity() {
             })
         }
         if (store.showSuggestions) bar.addView(chip("اقتراحات") { showPanel(PANEL_SUGGEST) })
+        val zoomView = chip(currentZoom().toString() + "%") { showPanel(PANEL_ZOOM) }
+        zoomChip = zoomView
+        bar.addView(zoomView)
         bar.addView(chip("☰") { showPanel(PANEL_MENU) })
 
         column.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -342,6 +349,8 @@ class MainActivity : Activity() {
         tabs.forEachIndexed { i, tab -> tab.web.visibility = if (i == index) View.VISIBLE else View.GONE }
         web = tabs[index].web
         currentUrl = tabs[index].url
+        web.settings.textZoom = if (tabs[index].zoom > 0) tabs[index].zoom else store.textZoom
+        updateZoomChip()
         updateAddress()
         web.requestFocus()
         renderTabBar()
@@ -606,7 +615,6 @@ class MainActivity : Activity() {
             builder.append("<div class=\"tile add\" tabindex=\"0\" onclick=\"MasHome.addQuick()\"><div class=\"row\"><div class=\"let\">+</div><div class=\"t\">رابط سريع</div></div><div class=\"u\">ضيف اللي انت عايزه</div></div>")
         }
         builder.append("</div>")
-        builder.append("<div class=\"note\">مواقع الفيديو المحمية (نتفليكس وديزني وشبهها) مش هتشتغل جوه المتصفح ده، لأنها محتاجة Widevine. يوتيوب والمواقع العادية شغالة.</div>")
         builder.append("</body></html>")
         return builder.toString()
     }
@@ -691,6 +699,15 @@ class MainActivity : Activity() {
             if (view === web) {
                 currentUrl = url ?: currentUrl
                 progress = 100
+                val saved = store.zoomFor(hostOf(currentUrl))
+                if (saved > 0) {
+                    val activeRef = tabs.getOrNull(activeTab)
+                    if (activeRef != null) {
+                        activeRef.zoom = saved
+                        view.settings.textZoom = saved
+                        updateZoomChip()
+                    }
+                }
                 updateAddress()
                 store.visit(currentUrl, view?.title ?: "")
                 if (pointerMode) installCursor()
@@ -1102,7 +1119,7 @@ class MainActivity : Activity() {
                 row(list, "محرك البحث: " + searchEngineLabel(), "بيستخدمه الشريط لما تكتب كلام مش رابط") {
                     cycleSearchEngine()
                 }
-                row(list, "حجم الخط: " + store.textZoom + "%", "يكبر أو يصغر نص المواقع") { cycleTextZoom() }
+                row(list, "تكبير الصفحات", "من 25% لـ 400%، بيتحفظ لكل موقع") { showPanel(PANEL_ZOOM) }
                 row(list, "بحث داخل الصفحة", "دوّر على كلمة في الصفحة اللي مفتوحة") { findInPage() }
                 row(list, "مسح الكوكيز والبيانات", "بيمسح تسجيل الدخول والكاش — التطبيق يفضل زي ما هو") { confirmClearData() }
                 row(list, "حول التطبيق", "محمود عادل · الإصدار " + Wire.APP_VERSION) { showAbout() }
@@ -1178,6 +1195,16 @@ class MainActivity : Activity() {
                     row(list, site.title, shortUrl(site.url)) { load(site.url) }
                 }
             }
+            PANEL_ZOOM -> {
+                val now = currentZoom()
+                val upNext = zoomSteps.firstOrNull { it > now } ?: zoomSteps.last()
+                val downNext = zoomSteps.lastOrNull { it < now } ?: zoomSteps.first()
+                row(list, "أكبر: " + upNext + "%", "بيكبر نص الصفحة ويرجع ينسّقها") { stepZoom(true) }
+                row(list, "أصغر: " + downNext + "%", "بينزّل لحد 25%") { stepZoom(false) }
+                row(list, "الحالي: " + now + "%", "التكبير بيتحفظ لكل موقع على حدة") { showPanel(PANEL_ZOOM) }
+                row(list, "100%", "الحجم الطبيعي") { applyZoom(100) }
+                row(list, "امسح تكبير الموقع ده", "يرجع للمقاس الافتراضي") { resetZoomForSite() }
+            }
             PANEL_CHROME -> {
                 row(list, if (store.showStar) "✓ المفضلة (★)" else "المفضلة (★)", "زرار الحفظ في الشريط") {
                     store.showStar = !store.showStar
@@ -1229,6 +1256,7 @@ class MainActivity : Activity() {
         PANEL_CONTROL -> "تحكم في التصفح"
         PANEL_SUGGEST -> "اقتراحات"
         PANEL_CHROME -> "شكل الشريط"
+        PANEL_ZOOM -> "تكبير الصفحة"
         PANEL_FILES -> "الملفات"
         else -> "القائمة"
     }
@@ -1324,6 +1352,13 @@ class MainActivity : Activity() {
         line.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
         line.setPadding(0, dp(8), 0, 0)
         box.addView(line)
+
+        val drm = TextView(this)
+        drm.text = "ملاحظة: مواقع الفيديو المحمية (نتفليكس وديزني وشبهها) مش هتشتغل جوه المتصفح، لأنها محتاجة Widevine. يوتيوب والمواقع العادية شغالة."
+        drm.setTextColor(0xFF8A93A3.toInt())
+        drm.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        drm.setPadding(0, dp(12), 0, 0)
+        box.addView(drm)
 
         val code = TextView(this)
         code.text = "كود الجهاز: " + License.deviceCode(this)
@@ -1591,6 +1626,52 @@ class MainActivity : Activity() {
         root.removeView(view)
         dialog = null
         web.requestFocus()
+    }
+
+    private fun hostOf(url: String): String = try {
+        Uri.parse(url).host ?: ""
+    } catch (t: Throwable) {
+        ""
+    }
+
+    private fun currentZoom(): Int {
+        val tab = tabs.getOrNull(activeTab) ?: return store.textZoom
+        return if (tab.zoom > 0) tab.zoom else store.textZoom
+    }
+
+    private fun applyZoom(percent: Int) {
+        val value = percent.coerceIn(25, 400)
+        val tab = tabs.getOrNull(activeTab) ?: return
+        tab.zoom = value
+        tab.web.settings.textZoom = value
+        store.setZoomFor(hostOf(tab.url), value)
+        updateZoomChip()
+        showStatus("تكبير الصفحة: " + value + "%", false)
+        if (panelKind == PANEL_ZOOM) showPanel(PANEL_ZOOM)
+    }
+
+    private fun stepZoom(up: Boolean) {
+        val now = currentZoom()
+        val next = if (up) {
+            zoomSteps.firstOrNull { it > now } ?: zoomSteps.last()
+        } else {
+            zoomSteps.lastOrNull { it < now } ?: zoomSteps.first()
+        }
+        applyZoom(next)
+    }
+
+    private fun updateZoomChip() {
+        zoomChip?.text = currentZoom().toString() + "%"
+    }
+
+    private fun resetZoomForSite() {
+        val tab = tabs.getOrNull(activeTab) ?: return
+        store.setZoomFor(hostOf(tab.url), 0)
+        tab.zoom = store.textZoom
+        tab.web.settings.textZoom = store.textZoom
+        updateZoomChip()
+        showStatus("رجع تكبير الموقع للافتراضي", false)
+        showPanel(PANEL_ZOOM)
     }
 
     private fun chromeScaleLabel(): String = when (store.chromeScale) {
@@ -2391,6 +2472,7 @@ class MainActivity : Activity() {
         const val PANEL_CONTROL = 6
         const val PANEL_SUGGEST = 7
         const val PANEL_CHROME = 8
+        const val PANEL_ZOOM = 9
         const val PANEL_FILES = 3
         const val MEDIUM_IMAGE_LIMIT = 500L * 1024L
         const val LIGHT_IMAGE_LIMIT = 150L * 1024L
