@@ -11,6 +11,13 @@ class Store(context: Context) {
 
     data class Site(val url: String, val title: String, val visits: Int, val last: Long)
 
+    /** full | medium | light | none — how much of the images the browser fetches. */
+    var imageMode: String
+        get() = prefs.getString("image_mode", "full") ?: "full"
+        set(value) {
+            prefs.edit().putString("image_mode", value).apply()
+        }
+
     var desktopUa: Boolean
         get() = prefs.getBoolean("desktop_ua", true)
         set(value) {

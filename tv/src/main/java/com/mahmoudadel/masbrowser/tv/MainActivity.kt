@@ -64,6 +64,10 @@ class MainActivity : Activity() {
     private var fullscreenView: View? = null
     private var currentUrl: String = Wire.HOME_URL
     private var pointerMode = false
+    private var imageMode = "full"
+    private var blockedImages = 0
+    private val imageSizes = HashMap<String, Long>()
+    private lateinit var imageBadge: TextView
     private var progress = 100
     private var lastBackAt = 0L
     private var control: ControlServer? = null
@@ -76,6 +80,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         store = Store(this)
+        imageMode = store.imageMode
         buildUi()
         val verdict = LicenseHooks.entitlement.check(this)
         if (!verdict.licensed) {
@@ -178,8 +183,20 @@ class MainActivity : Activity() {
         diagParams.setMargins(0, 0, dp(16), dp(54))
         root.addView(diagView, diagParams)
 
+        imageBadge = TextView(this)
+        imageBadge.setTextColor(Color.WHITE)
+        imageBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        imageBadge.setBackgroundColor(0xCC2F6FEB.toInt())
+        imageBadge.setPadding(dp(12), dp(5), dp(12), dp(5))
+        imageBadge.visibility = View.GONE
+        val badgeParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        badgeParams.gravity = Gravity.TOP or Gravity.START
+        badgeParams.setMargins(dp(16), dp(58), 0, 0)
+        root.addView(imageBadge, badgeParams)
+
         setContentView(root)
         updateControlInfo()
+        updateImageBadge()
     }
 
     private fun chip(label: String, onClick: () -> Unit): TextView {
@@ -412,6 +429,30 @@ class MainActivity : Activity() {
     // region web clients
 
     private inner class Client : WebViewClient() {
+
+        /**
+         * WebView has no image-quality switch, so a reduced mode skips image requests here:
+         * over the threshold for the mode, or every image in "بدون صور". The page itself is
+         * never touched, and a page that is one image (a direct image URL) always loads.
+         */
+        override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+            val url = request?.url?.toString() ?: return null
+            if (request.isForMainFrame) return null
+            if (imageMode == "full") return null
+            if (!looksLikeImage(request, url)) return null
+            if (imageMode == "none") {
+                blockedImages++
+                return blockedImage()
+            }
+            val limit = if (imageMode == "medium") MEDIUM_IMAGE_LIMIT else LIGHT_IMAGE_LIMIT
+            val size = imageSize(url, request)
+            if (size > limit) {
+                blockedImages++
+                return blockedImage()
+            }
+            return null
+        }
+
         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
             val url = request?.url?.toString() ?: return false
             return intercept(url)
@@ -443,6 +484,72 @@ class MainActivity : Activity() {
                 showStatus("مش قادر أفتح الصفحة. جرّب موقع تاني أو اتأكد من النت.", false)
             }
         }
+    }
+
+    private fun looksLikeImage(request: WebResourceRequest, url: String): Boolean {
+        val accept = request.requestHeaders?.get("Accept")?.lowercase(Locale.US) ?: ""
+        if (accept.contains("image")) return true
+        val path = url.substringBefore('?').lowercase(Locale.US)
+        return path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".jpeg") ||
+            path.endsWith(".gif") || path.endsWith(".webp") || path.endsWith(".bmp") ||
+            path.endsWith(".avif") || path.endsWith(".svg") || path.endsWith(".ico")
+    }
+
+    /** -1 means "unknown", and an unknown size is allowed through so a page never breaks. */
+    private fun imageSize(url: String, request: WebResourceRequest): Long {
+        imageSizes[url]?.let { return it }
+        if (imageSizes.size > 400) imageSizes.clear()
+        var connection: java.net.HttpURLConnection? = null
+        val size = try {
+            connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            connection.requestMethod = "HEAD"
+            connection.connectTimeout = 1200
+            connection.readTimeout = 1200
+            connection.instanceFollowRedirects = true
+            val cookie = CookieManager.getInstance().getCookie(url)
+            if (!cookie.isNullOrBlank()) connection.setRequestProperty("Cookie", cookie)
+            val agent = request.requestHeaders?.get("User-Agent") ?: web.settings.userAgentString
+            if (!agent.isNullOrBlank()) connection.setRequestProperty("User-Agent", agent)
+            // contentLengthLong is API 24+, and the TV box may be older: read the header.
+            val header = connection.getHeaderField("Content-Length")
+            val length = header?.trim()?.toLongOrNull() ?: connection.contentLength.toLong()
+            if (length > 0) length else -1L
+        } catch (t: Throwable) {
+            -1L
+        } finally {
+            try { connection?.disconnect() } catch (t: Throwable) {}
+        }
+        imageSizes[url] = size
+        return size
+    }
+
+    private fun blockedImage(): WebResourceResponse {
+        val empty = android.util.Base64.decode(TRANSPARENT_GIF, android.util.Base64.DEFAULT)
+        return WebResourceResponse("image/gif", "utf-8", java.io.ByteArrayInputStream(empty))
+    }
+
+    private fun updateImageBadge() {
+        if (imageMode == "full") {
+            imageBadge.visibility = View.GONE
+            return
+        }
+        val label = when (imageMode) {
+            "medium" -> "صور متوسطة"
+            "light" -> "صور خفيفة"
+            else -> "بدون صور"
+        }
+        imageBadge.text = label + " · اتشال " + blockedImages + " صورة"
+        imageBadge.visibility = View.VISIBLE
+    }
+
+    private fun setImageMode(mode: String) {
+        imageMode = mode
+        store.imageMode = mode
+        blockedImages = 0
+        imageSizes.clear()
+        updateImageBadge()
+        web.reload()
+        showStatus(if (mode == "full") "الصور كاملة" else "قللت الصور — الصفحة بتترجع تاني", false)
     }
 
     private inner class Chrome : WebChromeClient() {
@@ -677,6 +784,7 @@ class MainActivity : Activity() {
                 row(list, "تحديث", "") { web.reload(); closePanel() }
                 row(list, "المفضلة ★", "تعديل وترتيب وحذف") { showPanel(PANEL_BOOKMARKS) }
                 row(list, "روابط سريعة", "اللي يظهر على الرئيسية") { showPanel(PANEL_QUICK) }
+                row(list, "جودة الصور: " + imageModeLabel(), "أسرع تحميل للصفحات لو النت بطيء") { showPanel(PANEL_IMAGES) }
                 row(list, "IPTV — القنوات", "قوائم التشغيل والقنوات المفضلة") { openIptv() }
                 row(list, "حول التطبيق", "محمود عادل · الإصدار " + Wire.APP_VERSION) { showAbout() }
                 row(list, "خروج من التطبيق", "بيقفل المتصفح — بس بعد تأكيد") { confirmExit() }
@@ -731,6 +839,18 @@ class MainActivity : Activity() {
                     )
                 }
             }
+            PANEL_IMAGES -> {
+                imageRow(list, "full", "صور كاملة (الافتراضي)", "كل الصور بتحمّل — أبطأ بس الشكل كامل")
+                imageRow(list, "medium", "متوسطة", "بتشيل الصور الأكبر من 500 كيلوبايت بس")
+                imageRow(list, "light", "خفيفة", "بتشيل الصور الأكبر من 150 كيلوبايت")
+                imageRow(list, "none", "بدون صور", "أسرع حاجة — مفيش صور خالص، الأيقونات الصغيرة بس اللي بترسم")
+                val note = TextView(this)
+                note.text = "لو الصفحة نفسها صورة (لينك صورة مباشر) بتتحمّل دايمًا. الصور الصغيرة والأيقونات بتفضل زي ما هي."
+                note.setTextColor(0xFF8A93A3.toInt())
+                note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                note.setPadding(0, dp(14), 0, 0)
+                list.addView(note)
+            }
             PANEL_QUICK -> {
                 val items = store.quickLinks()
                 row(list, "+ إضافة رابط سريع", "اسم ورابط تختارهم بنفسك") { editQuick(-1, null) }
@@ -768,6 +888,7 @@ class MainActivity : Activity() {
         PANEL_HISTORY -> "السجل"
         PANEL_DOWNLOADS -> "التحميلات"
         PANEL_QUICK -> "روابط سريعة"
+        PANEL_IMAGES -> "جودة الصور"
         else -> "القائمة"
     }
 
@@ -1133,6 +1254,21 @@ class MainActivity : Activity() {
         web.requestFocus()
     }
 
+    private fun imageModeLabel(): String = when (imageMode) {
+        "medium" -> "متوسطة"
+        "light" -> "خفيفة"
+        "none" -> "بدون صور"
+        else -> "كاملة"
+    }
+
+    private fun imageRow(parent: LinearLayout, mode: String, title: String, description: String) {
+        val mark = if (imageMode == mode) "✓ " else ""
+        row(parent, mark + title, description) {
+            setImageMode(mode)
+            closePanel()
+        }
+    }
+
     private fun closePanel() {
         val view = panel ?: return
         root.removeView(view)
@@ -1473,6 +1609,10 @@ class MainActivity : Activity() {
         const val PANEL_HISTORY = 2
         const val PANEL_DOWNLOADS = 3
         const val PANEL_QUICK = 4
+        const val PANEL_IMAGES = 5
+        const val MEDIUM_IMAGE_LIMIT = 500L * 1024L
+        const val LIGHT_IMAGE_LIMIT = 150L * 1024L
+        const val TRANSPARENT_GIF = "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
         const val DESKTOP_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36 MasBrowser/0.1"
     }
 }
