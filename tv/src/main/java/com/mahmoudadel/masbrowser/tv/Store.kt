@@ -13,24 +13,36 @@ class Store(context: Context) {
 
     data class Site(val url: String, val title: String, val visits: Int, val last: Long)
 
+    @Volatile
+    private var cachedPin: String? = null
+
+    /**
+     * The single source of truth: the screen, the QR payload, the page at / and every
+     * control check read this one value. It is loaded once, normalised once, and only
+     * [rotatePin] can change it.
+     */
+    @Synchronized
     fun pin(): String {
-        val existing = prefs.getString("pin", null)
-        if (existing != null) {
-            val normalised = Digits.digitsOnly(existing)
-            if (normalised.length == 4) {
-                if (normalised != existing) prefs.edit().putString("pin", normalised).apply()
-                return normalised
-            }
-        }
-        return rotatePin()
+        val cached = cachedPin
+        if (cached != null) return cached
+        val stored = prefs.getString("pin", null)
+        val normalised = if (stored == null) "" else Digits.latin(stored).trim().uppercase(Locale.US)
+        val value = if (normalised.length == 4) normalised else newPin()
+        if (stored != value) prefs.edit().putString("pin", value).apply()
+        cachedPin = value
+        return value
     }
 
+    @Synchronized
     fun rotatePin(): String {
-        // Locale.US on purpose: the PIN is digits typed on the phone, never Arabic-Indic.
-        val fresh = String.format(Locale.US, "%04d", SecureRandom().nextInt(10000))
-        prefs.edit().putString("pin", fresh).apply()
-        return fresh
+        val value = newPin()
+        prefs.edit().putString("pin", value).apply()
+        cachedPin = value
+        return value
     }
+
+    /** Latin digits only, so the printed PIN and the typed PIN can never disagree on shape. */
+    private fun newPin(): String = String.format(Locale.US, "%04d", SecureRandom().nextInt(10000))
 
     var desktopUa: Boolean
         get() = prefs.getBoolean("desktop_ua", true)

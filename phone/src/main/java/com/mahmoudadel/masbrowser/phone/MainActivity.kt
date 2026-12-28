@@ -38,6 +38,7 @@ class MainActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private var remote: Remote? = null
     private var sending = false
+    private var sentPin = ""
     private val scanRequest = 21
 
     private val sendText = Runnable {
@@ -266,6 +267,7 @@ class MainActivity : Activity() {
         }
         val target = Remote(ip, port, pin)
         remote = target
+        sentPin = pin
         prefs.edit().putString("ip", ip).putString("port", port.toString()).putString("pin", pin).apply()
         worker.execute {
             val state = target.control("/status")
@@ -273,7 +275,7 @@ class MainActivity : Activity() {
                 if (state == null) {
                     status("مش لاقي التلفزيون على " + ip + ":" + port)
                 } else if (state.optString("error") == "pin") {
-                    status("الـ PIN غلط — الـ PIN مكتوب تحت على شاشة التلفزيون")
+                    status("الـ PIN مرفوض. اللي اتبعت: «" + sentPin + "» · اللي التلفزيون بيقبله: «" + state.optString("expected") + "»")
                 } else {
                     status("متصل · v" + state.optString("version") + " · " + (state.optString("title").ifBlank { state.optString("url") }))
                 }
@@ -518,7 +520,7 @@ class MainActivity : Activity() {
         if (result == null) {
             status(what + " مش واصل — التلفزيون مقفول أو الشبكة اتقطعت")
         } else if (result.optString("error") == "pin") {
-            status("الـ PIN غلط")
+            status("الـ PIN مرفوض. اللي اتبعت: «" + sentPin + "» · اللي التلفزيون بيقبله: «" + result.optString("expected") + "»")
         }
     }
 

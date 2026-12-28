@@ -116,8 +116,8 @@ class ControlServer(
             path = target.substringBefore('?')
             val params = parseQuery(target.substringAfter('?', ""))
 
-            val givenPin = Digits.latin(params["pin"] ?: headerPin).trim()
-            val expectedPin = Digits.latin(pin()).trim()
+            val givenPin = params["pin"] ?: headerPin
+            val expectedPin = pin()
 
             if (method == "GET" && (path == "/" || path == "/index.html" || path == "/qr")) {
                 sendRaw(socket, 200, "text/html; charset=utf-8", handler.page())
@@ -135,9 +135,11 @@ class ControlServer(
             }
 
             val response: JSONObject
-            if (givenPin != expectedPin) {
+            if (!samePin(givenPin, expectedPin)) {
                 code = 401
-                response = JSONObject().put("error", "pin")
+                // The page at / already shows this PIN to anyone on the LAN, so naming it
+                // here costs nothing and makes a rejected call diagnosable in one screenshot.
+                response = JSONObject().put("error", "pin").put("expected", expectedPin)
             } else {
                 when {
                     path == "/status" || path == "/state" -> response = handler.state()
@@ -212,6 +214,10 @@ class ControlServer(
             try { socket.close() } catch (t: Throwable) {}
         }
     }
+
+    /** Trimmed, digit shapes folded, case-insensitive: the comparison can never fail on shape. */
+    private fun samePin(given: String, expected: String): Boolean =
+        Digits.latin(given).trim().uppercase(Locale.US) == Digits.latin(expected).trim().uppercase(Locale.US)
 
     private fun parseQuery(query: String): Map<String, String> {
         if (query.isEmpty()) return emptyMap()
