@@ -11,8 +11,8 @@ android {
         applicationId = "com.mahmoudadel.masbrowser.phone"
         minSdk = 23
         targetSdk = 34
-        versionCode = 30
-        versionName = "0.1.29"
+        versionCode = 31
+        versionName = "0.1.30"
     }
 
     val keystoreFile = rootProject.file(providers.gradleProperty("MAS_KEYSTORE_FILE").get())

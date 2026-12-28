@@ -319,12 +319,16 @@ class MainActivity : Activity() {
         val midRow = LinearLayout(this)
         midRow.orientation = LinearLayout.HORIZONTAL
         midRow.gravity = Gravity.CENTER_HORIZONTAL
-        // His rule: the pad on the right sends LEFT, the pad on the left sends RIGHT.
-        val rightSideAction = if (reversed) "left" else "right"
-        val leftSideAction = if (reversed) "right" else "left"
-        midRow.addView(pad(if (rightSideAction == "left") "◀" else "▶") { key(rightSideAction) }, padParams())
+        // The row is forced left-to-right so the physical side of each key is fixed here and
+        // does not depend on the app's RTL mirroring. Left key first, right key last.
+        midRow.layoutDirection = View.LAYOUT_DIRECTION_LTR
+        val leftAction = if (reversed) "right" else "left"
+        val rightAction = if (reversed) "left" else "right"
+        val leftGlyph = if (leftAction == "left") "\u25C0" else "\u25B6"
+        val rightGlyph = if (rightAction == "left") "\u25C0" else "\u25B6"
+        midRow.addView(pad(leftGlyph) { key(leftAction) }, padParams())
         midRow.addView(pad("OK") { key("enter") }, padParams())
-        midRow.addView(pad(if (leftSideAction == "left") "◀" else "▶") { key(leftSideAction) }, padParams())
+        midRow.addView(pad(rightGlyph) { key(rightAction) }, padParams())
         root.addView(midRow)
 
         val downPad = repeatPad("▼") { key("down") }
