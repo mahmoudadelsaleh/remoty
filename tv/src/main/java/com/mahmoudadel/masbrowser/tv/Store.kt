@@ -38,6 +38,50 @@ class Store(context: Context) {
             prefs.edit().putString("search_engine", value).apply()
         }
 
+    /** Night is the default; day is for a bright room. */
+    var nightMode: Boolean
+        get() = prefs.getBoolean("night_mode", true)
+        set(value) {
+            prefs.edit().putBoolean("night_mode", value).apply()
+        }
+
+    /** 0 small, 1 normal, 2 large. */
+    var chromeScale: Int
+        get() = prefs.getInt("chrome_scale", 1)
+        set(value) {
+            prefs.edit().putInt("chrome_scale", value).apply()
+        }
+
+    var showStar: Boolean
+        get() = prefs.getBoolean("chrome_star", true)
+        set(value) {
+            prefs.edit().putBoolean("chrome_star", value).apply()
+        }
+
+    var showDownloads: Boolean
+        get() = prefs.getBoolean("chrome_downloads", true)
+        set(value) {
+            prefs.edit().putBoolean("chrome_downloads", value).apply()
+        }
+
+    var showStop: Boolean
+        get() = prefs.getBoolean("chrome_stop", true)
+        set(value) {
+            prefs.edit().putBoolean("chrome_stop", value).apply()
+        }
+
+    var showSuggestions: Boolean
+        get() = prefs.getBoolean("chrome_suggestions", true)
+        set(value) {
+            prefs.edit().putBoolean("chrome_suggestions", value).apply()
+        }
+
+    var showTabs: Boolean
+        get() = prefs.getBoolean("chrome_tabs", true)
+        set(value) {
+            prefs.edit().putBoolean("chrome_tabs", value).apply()
+        }
+
     /** Text zoom for pages, in percent. */
     var textZoom: Int
         get() = prefs.getInt("text_zoom", 100)

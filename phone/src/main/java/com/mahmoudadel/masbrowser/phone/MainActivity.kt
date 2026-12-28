@@ -45,6 +45,7 @@ class MainActivity : Activity() {
     private val pills = ArrayList<TextView>()
     private var currentPage = 0
     private var pageWidth = 0
+    private var dragFrom = 0f
     private val pageTitles = listOf("التحكم", "مواقع سريعة", "الملفات")
     private val scanRequest = 21
     private val fileRequest = 22
@@ -159,11 +160,25 @@ class MainActivity : Activity() {
 
         pager.post { sizePages() }
         pager.setOnTouchListener { _, event ->
-            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
-                pager.post { settle() }
-                pager.postDelayed({ settle() }, 450)
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    dragFrom = event.x
+                    false
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val drag = event.x - dragFrom
+                    pager.post { settle() }
+                    pager.postDelayed({ settle() }, 450)
+                    // Endless: a pull past the first or last tab wraps to the other end.
+                    if (drag > dp(60) && currentPage == 0) {
+                        pager.postDelayed({ goToPage(pageTitles.size - 1, true) }, 60)
+                    } else if (drag < -dp(60) && currentPage == pageTitles.size - 1) {
+                        pager.postDelayed({ goToPage(0, true) }, 60)
+                    }
+                    false
+                }
+                else -> false
             }
-            false
         }
         pager.setOnScrollChangeListener { _, scrollX, _, _, _ -> followScroll(scrollX) }
         paintPills()
@@ -193,9 +208,11 @@ class MainActivity : Activity() {
         goToPage(slotToTab(slot), true)
     }
 
-    private fun slotToTab(slot: Int): Int = slot.coerceIn(0, pageTitles.size - 1)
+    // RTL: the first page sits at the right end, so the scroll slot runs the other way.
+    private fun slotToTab(slot: Int): Int =
+        (pageTitles.size - 1 - slot).coerceIn(0, pageTitles.size - 1)
 
-    private fun tabToSlot(tab: Int): Int = tab.coerceIn(0, pageTitles.size - 1)
+    private fun tabToSlot(tab: Int): Int = pageTitles.size - 1 - tab.coerceIn(0, pageTitles.size - 1)
 
     private fun goToPage(index: Int, smooth: Boolean) {
         currentPage = index.coerceIn(0, pageTitles.size - 1)

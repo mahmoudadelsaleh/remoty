@@ -89,6 +89,7 @@ class MainActivity : Activity() {
     private var lastBackAt = 0L
     private var control: ControlServer? = null
     private var uploads: UploadServer? = null
+    private var ftpBridge: FtpBridge? = null
     private var installMessage: String? = null
     private var installPackage: String? = null
     private var packageWatcher: BroadcastReceiver? = null
@@ -102,6 +103,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         store = Store(this)
+        Design.applyTheme(store.nightMode)
         imageMode = store.imageMode
         buildUi()
         val verdict = LicenseHooks.entitlement.check(this)
@@ -118,6 +120,8 @@ class MainActivity : Activity() {
         main.removeCallbacks(diagTick)
         control?.stop()
         uploads?.stop()
+        ftpBridge?.stop()
+        ftpBridge = null
         packageWatcher?.let {
             try {
                 unregisterReceiver(it)
@@ -150,8 +154,8 @@ class MainActivity : Activity() {
         address = EditText(this)
         address.setSingleLine(true)
         address.hint = "عنوان الموقع أو بحث"
-        address.setTextColor(Color.WHITE)
-        address.setHintTextColor(0xFF8A93A3.toInt())
+        address.setTextColor(Design.TEXT)
+        address.setHintTextColor(Design.TEXT_DIM)
         address.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
         address.imeOptions = EditorInfo.IME_ACTION_GO
         address.setBackground(Design.surface(this, Design.SURFACE_HIGH, Design.RADIUS_PILL))
@@ -168,23 +172,24 @@ class MainActivity : Activity() {
                 false
             }
         }
-        val addressParams = LinearLayout.LayoutParams(0, dp(46), 1f)
+        val addressParams = LinearLayout.LayoutParams(0, cdp(46), 1f)
         addressParams.marginEnd = dp(4)
         bar.addView(address, addressParams)
 
         bar.addView(chip("دخول") { goFromBar() })
-        bar.addView(chip("بحث") { searchFromBar() })
-        bar.addView(chip("★") { toggleBookmarkHere() })
-        bar.addView(chip("⬇") { showPanel(PANEL_DOWNLOADS) })
-        bar.addView(chip("⟳") {
-            if (progress in 1..99) {
-                web.stopLoading()
-                showStatus("وقفت التحميل", false)
-            } else {
-                web.reload()
-            }
-        })
-        bar.addView(chip("اقتراحات") { showPanel(PANEL_SUGGEST) })
+        if (store.showStar) bar.addView(chip("★") { toggleBookmarkHere() })
+        if (store.showDownloads) bar.addView(chip("⬇") { showPanel(PANEL_DOWNLOADS) })
+        if (store.showStop) {
+            bar.addView(chip("⟳") {
+                if (progress in 1..99) {
+                    web.stopLoading()
+                    showStatus("وقفت التحميل", false)
+                } else {
+                    web.reload()
+                }
+            })
+        }
+        if (store.showSuggestions) bar.addView(chip("اقتراحات") { showPanel(PANEL_SUGGEST) })
         bar.addView(chip("☰") { showPanel(PANEL_MENU) })
 
         column.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -192,6 +197,7 @@ class MainActivity : Activity() {
         tabBar.orientation = LinearLayout.HORIZONTAL
         tabBar.gravity = Gravity.CENTER_VERTICAL
         tabBar.setPadding(dp(10), dp(4), dp(10), dp(2))
+        tabBar.visibility = if (store.showTabs) View.VISIBLE else View.GONE
         column.addView(tabBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         webHost = FrameLayout(this)
@@ -200,9 +206,9 @@ class MainActivity : Activity() {
         root.addView(column, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
         statusView = TextView(this)
-        statusView.setTextColor(Color.WHITE)
+        statusView.setTextColor(Design.TEXT)
         statusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-        statusView.setBackgroundColor(0xCC101418.toInt())
+        statusView.background = Design.surface(this, Design.SURFACE, Design.RADIUS_PILL, Design.STROKE)
         statusView.setPadding(dp(16), dp(8), dp(16), dp(8))
         statusView.visibility = View.GONE
         val statusParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -248,17 +254,27 @@ class MainActivity : Activity() {
         updateImageBadge()
     }
 
+    /** The toolbar size setting scales every chrome dimension. */
+    private val chromeScale: Float
+        get() = when (store.chromeScale) {
+            0 -> 0.85f
+            2 -> 1.22f
+            else -> 1f
+        }
+
+    private fun cdp(value: Int): Int = (value * chromeScale * resources.displayMetrics.density).toInt()
+
     private fun chip(label: String, onClick: () -> Unit): TextView {
         val view = TextView(this)
         view.text = label
         view.setTextColor(Design.TEXT)
-        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f * chromeScale)
         view.gravity = Gravity.CENTER
         view.isClickable = true
-        view.setPadding(dp(16), 0, dp(16), 0)
+        view.setPadding(cdp(16), 0, cdp(16), 0)
         view.setOnClickListener { onClick() }
         Design.focusable(view, this, Design.SURFACE, Design.ACCENT_DEEP, Design.RADIUS_PILL)
-        val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(42))
+        val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, cdp(42))
         params.marginStart = dp(8)
         view.layoutParams = params
         view.minWidth = dp(56)
@@ -365,7 +381,7 @@ class MainActivity : Activity() {
                 pill.setTextColor(Design.TEXT_DIM)
                 Design.focusable(pill, this, Design.SURFACE, Design.SURFACE_HIGH, Design.RADIUS_PILL)
             }
-            val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36))
+            val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, cdp(36))
             params.marginEnd = dp(6)
             tabBar.addView(pill, params)
         }
@@ -404,16 +420,44 @@ class MainActivity : Activity() {
         val url = normalize(raw)
         currentUrl = url
         updateAddress()
-        web.loadUrl(url)
+        if (url.lowercase(Locale.US).startsWith("ftp://")) {
+            val bridge = ensureFtpBridge()
+            if (bridge == null) {
+                showStatus("مش قادر أشغل عميل FTP", false)
+                return
+            }
+            web.loadUrl(bridge.pageUrl(url))
+        } else {
+            web.loadUrl(url)
+        }
         web.requestFocus()
         closePanel()
+    }
+
+    /** FTP is rendered by a loopback page, because WebView dropped ftp:// support. */
+    private fun ensureFtpBridge(): FtpBridge? {
+        val existing = ftpBridge
+        if (existing != null) return existing
+        return try {
+            val bridge = FtpBridge { url, name ->
+                runOnUiThread { startDownload(url, "", name, "application/octet-stream") }
+            }
+            bridge.start()
+            ftpBridge = bridge
+            bridge
+        } catch (t: Throwable) {
+            Log.w("MasBrowserTv/Ftp", "bridge start failed", t)
+            null
+        }
     }
 
     private fun normalize(raw: String): String {
         val text = Digits.latin(raw.trim())
         if (text.isEmpty()) return Wire.HOME_URL
         if (text == "home" || text == "about:home") return Wire.HOME_URL
-        if (text.startsWith("http://") || text.startsWith("https://") || text.startsWith("about:") || text.startsWith("data:")) return text
+        if (text.startsWith("http://") || text.startsWith("https://") || text.startsWith("ftp://") ||
+            text.startsWith("about:") || text.startsWith("data:")
+        ) return text
         if (looksLikeAddress(text)) {
             val host = text.substringBefore('/').substringBefore(':')
             val scheme = if (isIpAddress(host) || host == "localhost") "http://" else "https://"
@@ -513,14 +557,17 @@ class MainActivity : Activity() {
         val builder = StringBuilder()
         builder.append("<!doctype html><html dir=\"rtl\" lang=\"ar\"><head><meta charset=\"utf-8\">")
         builder.append("<meta name=\"viewport\" content=\"width=1280\"><title>Mas Browser</title><style>")
-        builder.append(":root{--bg:#0A0E14;--surface:#131A24;--high:#1B2532;--stroke:#24303F;--text:#EEF3F9;--dim:#93A1B5;--accent:#4DA3FF}")
+        builder.append(":root{--bg:" + Design.hex(Design.BG) + ";--surface:" + Design.hex(Design.SURFACE) +
+            ";--high:" + Design.hex(Design.SURFACE_HIGH) + ";--stroke:" + Design.hex(Design.STROKE) +
+            ";--text:" + Design.hex(Design.TEXT) + ";--dim:" + Design.hex(Design.TEXT_DIM) +
+            ";--accent:" + Design.hex(Design.ACCENT) + "}")
         builder.append("*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,'Segoe UI',sans-serif}")
         builder.append(".top{display:flex;align-items:center;justify-content:space-between;padding:20px 56px 0}")
         builder.append(".brand{display:flex;align-items:center;gap:14px}")
-        builder.append(".mark{width:38px;height:38px;border-radius:11px;background:linear-gradient(135deg,#4DA3FF,#2F6FEB);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:20px;color:#06111f}")
+        builder.append(".mark{width:38px;height:38px;border-radius:11px;background:linear-gradient(135deg," + Design.hex(Design.ACCENT) + "," + Design.hex(Design.ACCENT_DEEP) + ");display:flex;align-items:center;justify-content:center;font-weight:700;font-size:20px;color:#06111f}")
         builder.append(".name{font-size:24px;font-weight:700}")
         builder.append(".pill{font-size:15px;color:var(--dim);border:1px solid var(--stroke);background:var(--surface);padding:8px 16px;border-radius:999px}")
-        builder.append(".hero{margin:24px 56px 6px;padding:32px 34px;border-radius:22px;border:1px solid var(--stroke);background:linear-gradient(120deg,#16202E 0%,#101823 60%,#0E1520 100%);display:flex;gap:34px;align-items:center;justify-content:space-between}")
+        builder.append(".hero{margin:24px 56px 6px;padding:32px 34px;border-radius:22px;border:1px solid var(--stroke);background:var(--surface);display:flex;gap:34px;align-items:center;justify-content:space-between}")
         builder.append(".hero h1{margin:0 0 10px;font-size:38px;line-height:1.15}")
         builder.append(".hero p{margin:0;color:var(--dim);font-size:18px;line-height:1.6;max-width:600px}")
         builder.append(".qr{width:176px;height:176px;background:#fff;border-radius:16px;padding:10px}")
@@ -530,12 +577,12 @@ class MainActivity : Activity() {
         builder.append(".tile{width:232px;padding:16px 18px;border-radius:18px;background:var(--surface);border:2px solid var(--stroke);cursor:pointer;outline:none;transition:transform .08s ease}")
         builder.append(".tile:focus,.tile:hover{border-color:var(--accent);background:var(--high);transform:translateY(-2px)}")
         builder.append(".row{display:flex;align-items:center;gap:12px}")
-        builder.append(".let{width:42px;height:42px;border-radius:12px;background:#22303F;color:var(--accent);display:flex;align-items:center;justify-content:center;font-size:19px;font-weight:700}")
+        builder.append(".let{width:42px;height:42px;border-radius:12px;background:var(--high);color:var(--accent);display:flex;align-items:center;justify-content:center;font-size:19px;font-weight:700}")
         builder.append(".t{font-size:19px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px}")
         builder.append(".u{margin-top:8px;color:var(--dim);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}")
-        builder.append(".add{border-style:dashed;border-color:#33506F}.add .let{background:#182535}")
-        builder.append(".iptv{border-color:#2F6FEB}.iptv .let{background:#16233A;color:#8AB4F8}")
-        builder.append(".note{margin:28px 56px 48px;padding:16px 20px;border-radius:16px;background:#1A1410;border:1px solid #4A3520;color:#F0C48A;font-size:16px;line-height:1.7}")
+        builder.append(".add{border-style:dashed;border-color:var(--accent)}.add .let{background:var(--high)}")
+        builder.append(".iptv{border-color:var(--accent)}.iptv .let{background:var(--high);color:var(--accent)}")
+        builder.append(".note{margin:28px 56px 48px;padding:16px 20px;border-radius:16px;background:var(--surface);border:1px solid " + Design.hex(Design.AMBER) + ";color:" + Design.hex(Design.AMBER) + ";font-size:16px;line-height:1.7}")
         builder.append("</style></head><body>")
         builder.append("<div class=\"top\"><div class=\"brand\"><div class=\"mark\">M</div><div class=\"name\">Mas Browser</div></div>")
         builder.append("<div class=\"pill\">تحكم من الموبايل على نفس الواي فاي · بدون PIN</div></div>")
@@ -768,10 +815,10 @@ class MainActivity : Activity() {
         val safeUrl = escapeHtml(url)
         val safeDetail = escapeHtml(detail)
         return "<!doctype html><html dir=\"rtl\" lang=\"ar\"><head><meta charset=\"utf-8\"><style>" +
-            "body{margin:0;background:#0A0E14;color:#EEF3F9;font-family:system-ui,sans-serif;display:flex;" +
+            "body{margin:0;background:" + Design.hex(Design.BG) + ";color:" + Design.hex(Design.TEXT) + ";font-family:system-ui,sans-serif;display:flex;" +
             "align-items:center;justify-content:center;height:100vh;text-align:center}" +
-            ".card{max-width:720px;padding:40px;border:1px solid #24303F;border-radius:20px;background:#131A24}" +
-            "h1{font-size:30px;margin:0 0 12px}p{color:#93A1B5;font-size:18px;line-height:1.7;margin:0 0 10px}" +
+            ".card{max-width:720px;padding:40px;border:1px solid " + Design.hex(Design.STROKE) + ";border-radius:20px;background:" + Design.hex(Design.SURFACE) + "}" +
+            "h1{font-size:30px;margin:0 0 12px}p{color:" + Design.hex(Design.TEXT_DIM) + ";font-size:18px;line-height:1.7;margin:0 0 10px}" +
             ".u{color:#4DA3FF;font-size:15px;word-break:break-all}" +
             "button{margin-top:22px;padding:14px 26px;border-radius:14px;border:1px solid #4DA3FF;background:#2F6FEB;" +
             "color:#fff;font-size:18px}" +
@@ -813,6 +860,10 @@ class MainActivity : Activity() {
     }
 
     private fun intercept(url: String): Boolean {
+        if (url.lowercase(Locale.US).startsWith("ftp://")) {
+            load(url)
+            return true
+        }
         val scheme = Uri.parse(url).scheme?.lowercase(Locale.US) ?: ""
         return when (scheme) {
             "http", "https", "about", "data", "file", "javascript" -> false
@@ -961,7 +1012,7 @@ class MainActivity : Activity() {
         sheetPills.clear()
 
         val box = FrameLayout(this)
-        box.setBackgroundColor(0xFA0A0E14.toInt())
+        box.setBackgroundColor(Design.BG)
 
         val column = LinearLayout(this)
         column.orientation = LinearLayout.VERTICAL
@@ -1032,6 +1083,15 @@ class MainActivity : Activity() {
                         showStatus("سمحت للكل تاني", false)
                     }
                 }
+                row(list, "المظهر: " + if (store.nightMode) "ليلي" else "نهاري", "بدّل عشان تنور الشاشة أو تهدّيها") {
+                    store.nightMode = !store.nightMode
+                    recreate()
+                }
+                row(list, "حجم الشريط: " + chromeScaleLabel(), "صغير / عادي / كبير — بيتحفظ") {
+                    store.chromeScale = (store.chromeScale + 1) % 3
+                    recreate()
+                }
+                row(list, "عناصر الشريط", "اختار الأزرار اللي تظهر فوق") { showPanel(PANEL_CHROME) }
                 row(list, "الصفحة الرئيسية", if (store.homeUrl.isBlank()) "صفحة المواقع الافتراضية" else shortUrl(store.homeUrl)) {
                     editDialog("الصفحة الرئيسية", "", store.homeUrl) { _, url ->
                         store.homeUrl = Digits.latin(url).trim()
@@ -1118,6 +1178,29 @@ class MainActivity : Activity() {
                     row(list, site.title, shortUrl(site.url)) { load(site.url) }
                 }
             }
+            PANEL_CHROME -> {
+                row(list, if (store.showStar) "✓ المفضلة (★)" else "المفضلة (★)", "زرار الحفظ في الشريط") {
+                    store.showStar = !store.showStar
+                    showPanel(PANEL_CHROME)
+                }
+                row(list, if (store.showDownloads) "✓ التحميلات (⬇)" else "التحميلات (⬇)", "زرار التحميلات") {
+                    store.showDownloads = !store.showDownloads
+                    showPanel(PANEL_CHROME)
+                }
+                row(list, if (store.showStop) "✓ تحديث/توقف (⟳)" else "تحديث/توقف (⟳)", "زرار التحديث في الشريط") {
+                    store.showStop = !store.showStop
+                    showPanel(PANEL_CHROME)
+                }
+                row(list, if (store.showSuggestions) "✓ اقتراحات" else "اقتراحات", "قايمة الاقتراحات من السجل") {
+                    store.showSuggestions = !store.showSuggestions
+                    showPanel(PANEL_CHROME)
+                }
+                row(list, if (store.showTabs) "✓ شريط التابات" else "شريط التابات", "إظهار أو إخفاء التابات فوق") {
+                    store.showTabs = !store.showTabs
+                    showPanel(PANEL_CHROME)
+                }
+                row(list, "طبّق وارجع", "الأزرار الجديدة تظهر في الشريط") { recreate() }
+            }
             PANEL_SUGGEST -> {
                 val typed = address.text.toString().trim()
                 val matches = store.recent(40).filter {
@@ -1145,6 +1228,7 @@ class MainActivity : Activity() {
         PANEL_IMAGES -> "جودة الصور"
         PANEL_CONTROL -> "تحكم في التصفح"
         PANEL_SUGGEST -> "اقتراحات"
+        PANEL_CHROME -> "شكل الشريط"
         PANEL_FILES -> "الملفات"
         else -> "القائمة"
     }
@@ -1507,6 +1591,12 @@ class MainActivity : Activity() {
         root.removeView(view)
         dialog = null
         web.requestFocus()
+    }
+
+    private fun chromeScaleLabel(): String = when (store.chromeScale) {
+        0 -> "صغير"
+        2 -> "كبير"
+        else -> "عادي"
     }
 
     private fun searchEngineLabel(): String = when (store.searchEngine) {
@@ -2300,6 +2390,7 @@ class MainActivity : Activity() {
         const val PANEL_IMAGES = 5
         const val PANEL_CONTROL = 6
         const val PANEL_SUGGEST = 7
+        const val PANEL_CHROME = 8
         const val PANEL_FILES = 3
         const val MEDIUM_IMAGE_LIMIT = 500L * 1024L
         const val LIGHT_IMAGE_LIMIT = 150L * 1024L
