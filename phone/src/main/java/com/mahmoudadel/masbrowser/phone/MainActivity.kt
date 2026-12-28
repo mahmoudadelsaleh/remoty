@@ -38,6 +38,7 @@ class MainActivity : Activity() {
     private var remote: Remote? = null
     private var sending = false
     private val scanRequest = 21
+    private val fileRequest = 22
 
     private val sendText = Runnable {
         val target = remote
@@ -75,21 +76,35 @@ class MainActivity : Activity() {
     private fun buildUi() {
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
-        root.setBackgroundColor(0xFF0B0F14.toInt())
+        root.setBackgroundColor(Design.BG)
         root.setPadding(dp(18), dp(22), dp(18), dp(22))
 
+        val header = LinearLayout(this)
+        header.orientation = LinearLayout.HORIZONTAL
+        header.gravity = Gravity.CENTER_VERTICAL
+        header.setPadding(0, 0, 0, dp(16))
+        val mark = TextView(this)
+        mark.text = "M"
+        mark.setTextColor(0xFF06111F.toInt())
+        mark.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+        mark.gravity = Gravity.CENTER
+        mark.background = Design.surface(this, Design.ACCENT, 12, Design.ACCENT)
+        header.addView(mark, LinearLayout.LayoutParams(dp(42), dp(42)))
+        val titles = LinearLayout(this)
+        titles.orientation = LinearLayout.VERTICAL
+        titles.setPadding(dp(12), 0, 0, 0)
         val title = TextView(this)
         title.text = "Mas Browser"
-        title.setTextColor(Color.WHITE)
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
-        root.addView(title)
-
+        title.setTextColor(Design.TEXT)
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+        titles.addView(title)
         val subtitle = TextView(this)
-        subtitle.text = "ريموت التلفزيون — نفس شبكة الواي فاي"
-        subtitle.setTextColor(0xFF8A93A3.toInt())
-        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-        subtitle.setPadding(0, 0, 0, dp(14))
-        root.addView(subtitle)
+        subtitle.text = "ريموت التلفزيون · نفس شبكة الواي فاي"
+        subtitle.setTextColor(Design.TEXT_DIM)
+        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        titles.addView(subtitle)
+        header.addView(titles, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(header)
 
         val connectRow = LinearLayout(this)
         connectRow.orientation = LinearLayout.HORIZONTAL
@@ -113,11 +128,18 @@ class MainActivity : Activity() {
         favRow.addView(button("حول") { showAbout() }, LinearLayout.LayoutParams(dp(90), ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(favRow)
 
+        val sendRow = LinearLayout(this)
+        sendRow.orientation = LinearLayout.HORIZONTAL
+        sendRow.setPadding(0, dp(10), 0, 0)
+        sendRow.addView(button("إرسال ملف للتلفزيون") { pickFile() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(sendRow)
+
         statusView = TextView(this)
         statusView.text = "مش متصل"
-        statusView.setTextColor(0xFFB9C4D4.toInt())
+        statusView.setTextColor(Design.TEXT_DIM)
         statusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-        statusView.setPadding(0, 0, 0, dp(14))
+        statusView.setPadding(dp(12), dp(8), dp(12), dp(8))
+        statusView.setBackground(Design.surface(this, Design.SURFACE, Design.RADIUS_PILL))
         root.addView(statusView)
 
         textField = EditText(this)
@@ -125,7 +147,7 @@ class MainActivity : Activity() {
         textField.setTextColor(Color.WHITE)
         textField.setHintTextColor(0xFF8A93A3.toInt())
         textField.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-        textField.setBackgroundColor(0xFF151C26.toInt())
+        textField.setBackground(Design.surface(this, Design.SURFACE_HIGH, Design.RADIUS_CARD, Design.STROKE))
         textField.setPadding(dp(14), dp(10), dp(14), dp(10))
         textField.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -203,8 +225,8 @@ class MainActivity : Activity() {
         view.setTextColor(Color.WHITE)
         view.setHintTextColor(0xFF8A93A3.toInt())
         view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-        view.setBackgroundColor(0xFF151C26.toInt())
-        view.setPadding(dp(12), dp(10), dp(12), dp(10))
+        view.setBackground(Design.surface(this, Design.SURFACE_HIGH, Design.RADIUS_CARD, Design.STROKE))
+        view.setPadding(dp(14), dp(10), dp(14), dp(10))
         if (width > 0) view.layoutParams = LinearLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT)
         return view
     }
@@ -213,6 +235,11 @@ class MainActivity : Activity() {
         val view = Button(this)
         view.text = label
         view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        view.setTextColor(Design.TEXT)
+        view.isAllCaps = false
+        view.stateListAnimator = null
+        view.background = Design.surface(this, Design.SURFACE, Design.RADIUS_CARD)
+        view.setPadding(dp(8), dp(12), dp(8), dp(12))
         view.setOnClickListener { onClick() }
         return view
     }
@@ -220,17 +247,17 @@ class MainActivity : Activity() {
     private fun pad(label: String, onClick: () -> Unit): TextView {
         val view = TextView(this)
         view.text = label
-        view.setTextColor(Color.WHITE)
-        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+        view.setTextColor(Design.TEXT)
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
         view.gravity = Gravity.CENTER
-        view.setBackgroundColor(0xFF1B2230.toInt())
+        view.background = Design.surface(this, Design.SURFACE_HIGH, Design.RADIUS_CARD)
         view.isClickable = true
         view.setOnClickListener { onClick() }
         return view
     }
 
     private fun padParams(): LinearLayout.LayoutParams {
-        val params = LinearLayout.LayoutParams(dp(88), dp(64))
+        val params = LinearLayout.LayoutParams(dp(96), dp(72))
         params.marginStart = dp(6)
         params.marginEnd = dp(6)
         return params
@@ -287,6 +314,11 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == fileRequest && resultCode == RESULT_OK) {
+            val uri = data?.data
+            if (uri != null) askPasswordThenSend(uri)
+            return
+        }
         if (requestCode == scanRequest && resultCode == RESULT_OK) {
             val payload = data?.getStringExtra(ScanActivity.EXTRA_PAYLOAD) ?: return
             applyPayload(payload)
@@ -591,6 +623,99 @@ class MainActivity : Activity() {
 
     private fun status(text: String) {
         statusView.text = text
+        statusView.setTextColor(
+            when {
+                text.startsWith("متصل") || text.startsWith("تم") -> Design.SUCCESS
+                text.contains("غلط") || text.contains("مش واصل") -> Design.DANGER
+                else -> Design.TEXT_DIM
+            }
+        )
+    }
+
+    // region send a file to the TV
+
+    private fun pickFile() {
+        if (remote == null) {
+            status("اتصل بالتلفزيون الأول")
+            return
+        }
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+        intent.addCategory(Intent.CATEGORY_OPENABLE)
+        intent.type = "*/*"
+        startActivityForResult(intent, fileRequest)
+    }
+
+    private fun askPasswordThenSend(uri: android.net.Uri) {
+        val name = displayName(uri)
+        val box = EditText(this)
+        box.hint = "باسورد النقل — موجود على شاشة التلفزيون"
+        box.setSingleLine(true)
+        box.setTextColor(Design.TEXT)
+        box.setHintTextColor(Design.TEXT_DIM)
+        box.inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        box.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+        AlertDialog.Builder(this)
+            .setTitle("إرسال ملف للتلفزيون")
+            .setMessage(name)
+            .setView(box)
+            .setPositiveButton("ارسل") { _, _ -> upload(uri, name, Digits.latin(box.text.toString()).trim()) }
+            .setNegativeButton("إلغاء", null)
+            .show()
+    }
+
+    private fun displayName(uri: android.net.Uri): String {
+        var name = "file"
+        try {
+            contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                val index = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                if (index >= 0 && cursor.moveToFirst()) name = cursor.getString(index) ?: name
+            }
+        } catch (ignored: Exception) {
+        }
+        return name
+    }
+
+    private fun upload(uri: android.net.Uri, name: String, password: String) {
+        val host = ipField.text.toString().trim()
+        if (host.isEmpty()) {
+            status("اكتب IP التلفزيون الأول")
+            return
+        }
+        status("جاري إرسال " + name + "…")
+        worker.execute {
+            var message = "الإرسال فشل"
+            try {
+                val input = contentResolver.openInputStream(uri)
+                if (input == null) {
+                    main.post { status("مش قادر أقرا الملف") }
+                    return@execute
+                }
+                val bytes = input.use { it.readBytes() }
+                val url = java.net.URL("http://" + host + ":47821/install")
+                val conn = url.openConnection() as java.net.HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.doOutput = true
+                conn.connectTimeout = 8000
+                conn.readTimeout = 120000
+                conn.setFixedLengthStreamingMode(bytes.size)
+                conn.setRequestProperty("X-Password", password)
+                conn.setRequestProperty("X-File-Name", java.net.URLEncoder.encode(name, "UTF-8"))
+                conn.setRequestProperty("Content-Type", "application/octet-stream")
+                conn.outputStream.use { it.write(bytes) }
+                val code = conn.responseCode
+                val body = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+                message = when {
+                    code in 200..299 -> "تم الإرسال — التلفزيون هيطلب تثبيت لو الملف APK"
+                    code == 403 -> "الباسورد غلط — شوف الباسورد على شاشة التلفزيون"
+                    code == 413 -> "الملف كبير أوي (الحد 300 ميجا)"
+                    else -> "التلفزيون رفض الملف (" + code + ") " + body.take(80)
+                }
+                conn.disconnect()
+            } catch (e: Exception) {
+                message = "الإرسال فشل: " + (e.message ?: "خطأ شبكة")
+            }
+            main.post { status(message) }
+        }
     }
 
     private val pollState = object : Runnable {

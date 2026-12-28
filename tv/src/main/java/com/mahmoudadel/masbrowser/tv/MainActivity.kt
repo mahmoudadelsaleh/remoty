@@ -72,6 +72,8 @@ class MainActivity : Activity() {
     private var progress = 100
     private var lastBackAt = 0L
     private var control: ControlServer? = null
+    private var uploads: UploadServer? = null
+    private var lastReceived: java.io.File? = null
     private var downloadId = -1L
     private var downloadName = ""
     private var defaultUa = ""
@@ -96,6 +98,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         main.removeCallbacks(diagTick)
         control?.stop()
+        uploads?.stop()
         Discovery.unregister()
         super.onDestroy()
     }
@@ -114,7 +117,7 @@ class MainActivity : Activity() {
         val bar = LinearLayout(this)
         bar.orientation = LinearLayout.HORIZONTAL
         bar.gravity = Gravity.CENTER_VERTICAL
-        bar.setBackgroundColor(0xF012161C.toInt())
+        bar.setBackground(Design.surface(this, Design.SURFACE, 0, Design.STROKE))
         bar.setPadding(dp(12), dp(6), dp(12), dp(6))
 
         address = EditText(this)
@@ -124,7 +127,7 @@ class MainActivity : Activity() {
         address.setHintTextColor(0xFF8A93A3.toInt())
         address.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
         address.imeOptions = EditorInfo.IME_ACTION_GO
-        address.setBackgroundColor(0xFF1B2230.toInt())
+        address.setBackground(Design.surface(this, Design.SURFACE_HIGH, Design.RADIUS_PILL))
         address.setPadding(dp(14), dp(4), dp(14), dp(4))
         address.setOnEditorActionListener { _, actionId, event ->
             val go = actionId == EditorInfo.IME_ACTION_GO || (event != null && event.keyCode == KeyEvent.KEYCODE_ENTER)
@@ -138,7 +141,8 @@ class MainActivity : Activity() {
                 false
             }
         }
-        val addressParams = LinearLayout.LayoutParams(0, dp(44), 1f)
+        val addressParams = LinearLayout.LayoutParams(0, dp(46), 1f)
+        addressParams.marginEnd = dp(4)
         bar.addView(address, addressParams)
 
         bar.addView(chip("دخول") { goFromBar() })
@@ -203,20 +207,17 @@ class MainActivity : Activity() {
     private fun chip(label: String, onClick: () -> Unit): TextView {
         val view = TextView(this)
         view.text = label
-        view.setTextColor(Color.WHITE)
-        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+        view.setTextColor(Design.TEXT)
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
         view.gravity = Gravity.CENTER
-        view.isFocusable = true
         view.isClickable = true
-        view.setBackgroundColor(0xFF1B2230.toInt())
+        view.setPadding(dp(16), 0, dp(16), 0)
         view.setOnClickListener { onClick() }
-        view.setOnFocusChangeListener { v, hasFocus ->
-            v.setBackgroundColor(if (hasFocus) 0xFF2F6FEB.toInt() else 0xFF1B2230.toInt())
-        }
-        val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44))
+        Design.focusable(view, this, Design.SURFACE, Design.ACCENT_DEEP, Design.RADIUS_PILL)
+        val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(42))
         params.marginStart = dp(8)
         view.layoutParams = params
-        view.minWidth = dp(54)
+        view.minWidth = dp(56)
         return view
     }
 
@@ -358,61 +359,68 @@ class MainActivity : Activity() {
             "فيسبوك" to "https://www.facebook.com"
         )
         val top = store.topSites(8)
+        val quick = store.quickLinks()
         val builder = StringBuilder()
         builder.append("<!doctype html><html dir=\"rtl\" lang=\"ar\"><head><meta charset=\"utf-8\">")
         builder.append("<meta name=\"viewport\" content=\"width=1280\"><title>Mas Browser</title><style>")
-        builder.append("body{margin:0;background:#0b0f14;color:#e8edf5;font-family:sans-serif}")
-        builder.append(".wrap{padding:40px 56px}h1{font-size:44px;margin:0 0 6px}")
-        builder.append(".sub{color:#8a93a3;font-size:20px;margin-bottom:26px}")
-        builder.append(".grid{display:flex;flex-wrap:wrap;gap:18px}")
-        builder.append(".card{background:#151c26;border:2px solid #1f2a38;border-radius:18px;padding:16px 20px;width:280px;cursor:pointer}")
-        builder.append(".card:focus,.card:hover{border-color:#4da3ff;background:#1b2532;outline:none}")
-        builder.append(".card .t{font-size:24px;margin-bottom:6px}.card .u{color:#8a93a3;font-size:15px;word-break:break-all}")
-        builder.append(".note{margin-top:34px;background:#1a1410;border:1px solid #4a3520;color:#f0c48a;padding:18px 22px;border-radius:14px;font-size:19px;line-height:1.6}")
-        builder.append(".hint{margin-top:16px;color:#8a93a3;font-size:17px}")
-        builder.append(".sect{font-size:22px;color:#b9c4d4;margin:6px 0 14px}")
-        builder.append(".card.add{border-style:dashed;border-color:#33506f}")
-        builder.append(".card.iptv{border-color:#2f6feb}")
-        builder.append(".pair{display:flex;align-items:center;gap:26px;background:#151c26;border:2px solid #1f2a38;border-radius:20px;padding:20px 26px;margin-bottom:26px;width:max-content}")
-        builder.append(".pair img{width:300px;height:300px;background:#fff;border-radius:12px;padding:8px}")
-        builder.append(".pair .pt{font-size:26px;margin-bottom:10px}.pair .pin{font-size:34px;letter-spacing:6px;color:#4da3ff}")
-        builder.append(".pair .addr{color:#8a93a3;font-size:17px;margin-top:8px}")
-        builder.append("</style></head><body><div class=\"wrap\">")
-        builder.append("<h1>Mas Browser</h1>")
-        builder.append("<div class=\"sub\">متصفح التلفزيون — تحكم من الموبايل على نفس الشبكة</div>")
-        builder.append("<div class=\"pair\"><img src=\"" + Qr.dataUri(controlPayload(), 420) + "\" alt=\"QR\">")
-        builder.append("<div><div class=\"pt\">امسح الكود بالموبايل</div>")
-        builder.append("<div class=\"pin\">" + localIp() + ":" + Wire.CONTROL_PORT + "</div>")
-        builder.append("<div class=\"addr\">" + localIp() + ":" + Wire.CONTROL_PORT + "</div></div></div>")
-        val quick = store.quickLinks()
+        builder.append(":root{--bg:#0A0E14;--surface:#131A24;--high:#1B2532;--stroke:#24303F;--text:#EEF3F9;--dim:#93A1B5;--accent:#4DA3FF}")
+        builder.append("*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,'Segoe UI',sans-serif}")
+        builder.append(".top{display:flex;align-items:center;justify-content:space-between;padding:20px 56px 0}")
+        builder.append(".brand{display:flex;align-items:center;gap:14px}")
+        builder.append(".mark{width:38px;height:38px;border-radius:11px;background:linear-gradient(135deg,#4DA3FF,#2F6FEB);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:20px;color:#06111f}")
+        builder.append(".name{font-size:24px;font-weight:700}")
+        builder.append(".pill{font-size:15px;color:var(--dim);border:1px solid var(--stroke);background:var(--surface);padding:8px 16px;border-radius:999px}")
+        builder.append(".hero{margin:24px 56px 6px;padding:32px 34px;border-radius:22px;border:1px solid var(--stroke);background:linear-gradient(120deg,#16202E 0%,#101823 60%,#0E1520 100%);display:flex;gap:34px;align-items:center;justify-content:space-between}")
+        builder.append(".hero h1{margin:0 0 10px;font-size:38px;line-height:1.15}")
+        builder.append(".hero p{margin:0;color:var(--dim);font-size:18px;line-height:1.6;max-width:600px}")
+        builder.append(".qr{width:176px;height:176px;background:#fff;border-radius:16px;padding:10px}")
+        builder.append(".pin{margin-top:10px;color:var(--accent);font-size:18px;text-align:center}")
+        builder.append(".section{margin:28px 56px 0;font-size:19px;color:var(--dim)}")
+        builder.append(".grid{display:flex;flex-wrap:wrap;gap:16px;margin:14px 56px 0}")
+        builder.append(".tile{width:232px;padding:16px 18px;border-radius:18px;background:var(--surface);border:2px solid var(--stroke);cursor:pointer;outline:none;transition:transform .08s ease}")
+        builder.append(".tile:focus,.tile:hover{border-color:var(--accent);background:var(--high);transform:translateY(-2px)}")
+        builder.append(".row{display:flex;align-items:center;gap:12px}")
+        builder.append(".let{width:42px;height:42px;border-radius:12px;background:#22303F;color:var(--accent);display:flex;align-items:center;justify-content:center;font-size:19px;font-weight:700}")
+        builder.append(".t{font-size:19px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px}")
+        builder.append(".u{margin-top:8px;color:var(--dim);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}")
+        builder.append(".add{border-style:dashed;border-color:#33506F}.add .let{background:#182535}")
+        builder.append(".iptv{border-color:#2F6FEB}.iptv .let{background:#16233A;color:#8AB4F8}")
+        builder.append(".note{margin:28px 56px 48px;padding:16px 20px;border-radius:16px;background:#1A1410;border:1px solid #4A3520;color:#F0C48A;font-size:16px;line-height:1.7}")
+        builder.append("</style></head><body>")
+        builder.append("<div class=\"top\"><div class=\"brand\"><div class=\"mark\">M</div><div class=\"name\">Mas Browser</div></div>")
+        builder.append("<div class=\"pill\">تحكم من الموبايل على نفس الواي فاي · بدون PIN</div></div>")
+        builder.append("<div class=\"hero\"><div><h1>ابدأ من هنا</h1>")
+        builder.append("<p>امسح الكود من تطبيق Mas Browser على الموبايل، وبعدها تكتب وتتنقل من الموبايل. أو افتح أي موقع من الشريط فوق.</p></div>")
+        builder.append("<div><img class=\"qr\" src=\"" + Qr.dataUri(controlPayload(), 420) + "\" alt=\"QR\">")
+        builder.append("<div class=\"pin\">" + localIp() + ":" + Wire.CONTROL_PORT + "</div></div></div>")
         if (quick.isNotEmpty()) {
-            builder.append("<div class=\"sect\">روابطك السريعة</div><div class=\"grid\">")
-            for (site in quick) builder.append(card(site.title, site.url))
-            builder.append("<div class=\"card add\" tabindex=\"0\" onclick=\"MasHome.addQuick()\"><div class=\"t\">+ رابط سريع</div><div class=\"u\">ضيف اللي انت عايزه</div></div>")
+            builder.append("<div class=\"section\">روابطك السريعة</div><div class=\"grid\">")
+            for (site in quick) builder.append(tile(site.title, site.url))
+            builder.append("<div class=\"tile add\" tabindex=\"0\" onclick=\"MasHome.addQuick()\"><div class=\"row\"><div class=\"let\">+</div><div class=\"t\">رابط سريع</div></div><div class=\"u\">ضيف اللي انت عايزه</div></div>")
             builder.append("</div>")
         }
-        builder.append("<div class=\"sect\">المواقع الأكثر زيارة</div>")
-        builder.append("<div class=\"grid\">")
-        for (site in top) builder.append(card(site.title, site.url))
-        if (quick.isEmpty()) {
-            builder.append("<div class=\"card add\" tabindex=\"0\" onclick=\"MasHome.addQuick()\"><div class=\"t\">+ رابط سريع</div><div class=\"u\">ضيف اللي انت عايزه</div></div>")
-        }
+        builder.append("<div class=\"section\">المواقع الأكثر زيارة</div><div class=\"grid\">")
+        for (site in top) builder.append(tile(site.title, site.url))
         for (pair in fixed) {
-            if (top.none { it.url == pair.second }) builder.append(card(pair.first, pair.second))
+            if (top.none { it.url == pair.second }) builder.append(tile(pair.first, pair.second))
         }
-        builder.append("<div class=\"card iptv\" tabindex=\"0\" onclick=\"MasHome.iptv()\"><div class=\"t\">IPTV</div><div class=\"u\">قوائم التشغيل والقنوات</div></div>")
+        builder.append("<div class=\"tile iptv\" tabindex=\"0\" onclick=\"MasHome.iptv()\"><div class=\"row\"><div class=\"let\">▤</div><div class=\"t\">IPTV</div></div><div class=\"u\">قوائم التشغيل والقنوات</div></div>")
+        if (quick.isEmpty()) {
+            builder.append("<div class=\"tile add\" tabindex=\"0\" onclick=\"MasHome.addQuick()\"><div class=\"row\"><div class=\"let\">+</div><div class=\"t\">رابط سريع</div></div><div class=\"u\">ضيف اللي انت عايزه</div></div>")
+        }
         builder.append("</div>")
-        builder.append("<div class=\"note\">مواقع الفيديو المحمية (نتفليكس وديزني وشبهها) مش هتشتغل جوه المتصفح ده، لأنها محتاجة Widevine مش موجود في WebView. يوتيوب والمواقع العادية شغالة.</div>")
-        builder.append("<div class=\"hint\">للتحكم من الموبايل: افتح تطبيق Mas Browser على الموبايل واضغط «امسح QR». أي جهاز على نفس الواي فاي يقدر يتحكم بالمتصفح — مفيش PIN.</div>")
-        builder.append("</div></body></html>")
+        builder.append("<div class=\"note\">مواقع الفيديو المحمية (نتفليكس وديزني وشبهها) مش هتشتغل جوه المتصفح ده، لأنها محتاجة Widevine. يوتيوب والمواقع العادية شغالة.</div>")
+        builder.append("</body></html>")
         return builder.toString()
     }
 
-    private fun card(title: String, url: String): String {
+    private fun tile(title: String, url: String): String {
         val heading = escapeHtml(title.ifBlank { url })
         val sub = escapeHtml(shortUrl(url))
+        val letter = escapeHtml(title.trim().take(1).ifBlank { "•" })
         val js = escapeJs(url)
-        return "<div class=\"card\" tabindex=\"0\" onclick=\"MasHome.open('" + js + "')\"><div class=\"t\">" + heading + "</div><div class=\"u\">" + sub + "</div></div>"
+        return "<div class=\"tile\" tabindex=\"0\" onclick=\"MasHome.open('" + js + "')\"><div class=\"row\"><div class=\"let\">" +
+            letter + "</div><div class=\"t\">" + heading + "</div></div><div class=\"u\">" + sub + "</div></div>"
     }
 
     private fun escapeHtml(value: String): String = value
@@ -764,42 +772,37 @@ class MainActivity : Activity() {
     private fun showPanel(kind: Int) {
         closePanel()
         val box = FrameLayout(this)
-        box.setBackgroundColor(0xF00A0D12.toInt())
+        box.setBackgroundColor(0xFA0A0E14.toInt())
         val scroll = ScrollView(this)
         val list = LinearLayout(this)
         list.orientation = LinearLayout.VERTICAL
-        list.setPadding(dp(56), dp(28), dp(56), dp(28))
+        list.setPadding(dp(56), dp(26), dp(56), dp(30))
 
         val title = TextView(this)
         title.text = panelTitle(kind)
-        title.setTextColor(Color.WHITE)
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
+        title.setTextColor(Design.TEXT)
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
         title.setPadding(0, 0, 0, dp(16))
         list.addView(title)
+        list.addView(tabStrip(kind))
 
         when (kind) {
             PANEL_MENU -> {
-                row(list, "الرئيسية", "الصفحة اللي فيها مواقعك") { loadHome() }
-                row(list, "رجوع", "يرجع في الصفحة الأول") { web.goBack(); closePanel() }
-                row(list, "تقدّم", "") { if (web.canGoForward()) web.goForward(); closePanel() }
-                row(list, "تحديث", "") { web.reload(); closePanel() }
-                row(list, "المفضلة ★", "تعديل وترتيب وحذف") { showPanel(PANEL_BOOKMARKS) }
-                row(list, "روابط سريعة", "اللي يظهر على الرئيسية") { showPanel(PANEL_QUICK) }
-                row(list, "جودة الصور: " + imageModeLabel(), "أسرع تحميل للصفحات لو النت بطيء") { showPanel(PANEL_IMAGES) }
-                row(list, "IPTV — القنوات", "قوائم التشغيل والقنوات المفضلة") { openIptv() }
-                row(list, "حول التطبيق", "محمود عادل · الإصدار " + Wire.APP_VERSION) { showAbout() }
-                row(list, "خروج من التطبيق", "بيقفل المتصفح — بس بعد تأكيد") { confirmExit() }
-                row(list, "السجل", "آخر المواقع") { showPanel(PANEL_HISTORY) }
-                row(list, "التحميلات ⬇", "الملفات اللي نزلت") { showPanel(PANEL_DOWNLOADS) }
-                row(list, if (pointerMode) "وضع المؤشر: شغال" else "وضع المؤشر: مقفول", "للصفحات اللي محتاجة ماوس") { togglePointer() }
+                imageRow(list, "full", "جودة الصور: كاملة (الافتراضي)", "كل الصور بتحمّل — أبطأ بس الشكل كامل")
+                imageRow(list, "medium", "جودة الصور: متوسطة", "بتشيل الصور الأكبر من 500 كيلوبايت")
+                imageRow(list, "light", "جودة الصور: خفيفة", "بتشيل الصور الأكبر من 150 كيلوبايت")
+                imageRow(list, "none", "جودة الصور: بدون صور", "أسرع حاجة — مفيش صور خالص")
                 row(list, if (store.desktopUa) "نسخة سطح المكتب: شغالة" else "نسخة الموبايل: شغالة", "بدّل شكل المواقع") {
                     store.desktopUa = !store.desktopUa
                     web.settings.userAgentString = if (store.desktopUa) DESKTOP_UA else defaultUa
                     web.reload()
                     closePanel()
                 }
-                row(list, "QR كبير للموبايل", "امسحه بكاميرا الموبايل من الكنبة") { showQrOverlay() }
-                row(list, "افصل الكل", "يقطع كل الأجهزة اللي بتتحكم دلوقتي") {
+                row(list, "التحكم من الشبكة", "http://" + localIp() + ":" + Wire.CONTROL_PORT + " · بدون PIN") {
+                    showControlInfo()
+                    closePanel()
+                }
+                row(list, "افصل الكل", "يقطع الأجهزة اللي بتتحكم دلوقتي") {
                     val dropped = control?.disconnectAll() ?: 0
                     closePanel()
                     showStatus("اتفصل " + dropped + " جهاز. لو عايز ترجعهم: اسمح للكل تاني", false)
@@ -811,16 +814,20 @@ class MainActivity : Activity() {
                         showStatus("سمحت للكل تاني", false)
                     }
                 }
-                row(list, "التحكم من الشبكة", "http://" + localIp() + ":" + Wire.CONTROL_PORT) {
-                    showControlInfo()
+                row(list, "حول التطبيق", "محمود عادل · الإصدار " + Wire.APP_VERSION) { showAbout() }
+                row(list, "خروج من التطبيق", "بيقفل المتصفح — بس بعد تأكيد") { confirmExit() }
+            }
+            PANEL_CONTROL -> {
+                row(list, "الرئيسية", "صفحة مواقعك") { loadHome() }
+                row(list, "رجوع", "يرجع في الصفحة الأول") { web.goBack(); closePanel() }
+                row(list, "تقدّم", "") { if (web.canGoForward()) web.goForward(); closePanel() }
+                row(list, "تحديث", "") { web.reload(); closePanel() }
+                row(list, if (pointerMode) "وضع المؤشر: شغال" else "وضع المؤشر: مقفول", "للصفحات اللي محتاجة ماوس") { togglePointer() }
+                row(list, "الشريط", "روح لخانة العنوان واكتب منها") {
                     closePanel()
+                    address.requestFocus()
                 }
-                val note = TextView(this)
-                note.text = "مواقع الفيديو المحمية (نتفليكس وشبهها) مش هتشتغل جوه المتصفح ده. يوتيوب والمواقع العادية شغالة."
-                note.setTextColor(0xFFF0C48A.toInt())
-                note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-                note.setPadding(0, dp(18), 0, 0)
-                list.addView(note)
+                row(list, "IPTV — القنوات", "قوائم التشغيل والقنوات") { openIptv() }
             }
             PANEL_BOOKMARKS -> {
                 val items = store.bookmarks()
@@ -874,7 +881,7 @@ class MainActivity : Activity() {
                     row(list, site.title, shortUrl(site.url)) { load(site.url) }
                 }
             }
-            PANEL_DOWNLOADS -> downloadRows(list)
+            PANEL_FILES -> filesTab(list)
         }
 
         scroll.addView(list)
@@ -890,24 +897,23 @@ class MainActivity : Activity() {
         PANEL_DOWNLOADS -> "التحميلات"
         PANEL_QUICK -> "روابط سريعة"
         PANEL_IMAGES -> "جودة الصور"
+        PANEL_CONTROL -> "تحكم في التصفح"
+        PANEL_FILES -> "الملفات"
         else -> "القائمة"
     }
 
     private fun row(parent: LinearLayout, label: String, sub: String, onClick: () -> Unit) {
         val item = TextView(this)
         item.text = if (sub.isBlank()) label else label + "\n" + sub
-        item.setTextColor(Color.WHITE)
-        item.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
-        item.setPadding(dp(20), dp(14), dp(20), dp(14))
-        item.isFocusable = true
+        item.setTextColor(Design.TEXT)
+        item.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+        item.setLineSpacing(dp(4).toFloat(), 1f)
+        item.setPadding(dp(22), dp(14), dp(22), dp(14))
         item.isClickable = true
-        item.setBackgroundColor(0xFF141A23.toInt())
         item.setOnClickListener { onClick() }
-        item.setOnFocusChangeListener { v, hasFocus ->
-            v.setBackgroundColor(if (hasFocus) 0xFF2F6FEB.toInt() else 0xFF141A23.toInt())
-        }
+        Design.focusable(item, this, Design.SURFACE)
         val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        params.bottomMargin = dp(8)
+        params.bottomMargin = dp(10)
         parent.addView(item, params)
     }
 
@@ -1270,6 +1276,105 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun tabStrip(active: Int): LinearLayout {
+        val strip = LinearLayout(this)
+        strip.orientation = LinearLayout.HORIZONTAL
+        strip.setPadding(0, 0, 0, dp(14))
+        val tabs = listOf(
+            PANEL_MENU to "إعدادات",
+            PANEL_QUICK to "مواقع سريعة",
+            PANEL_CONTROL to "تحكم في التصفح",
+            PANEL_FILES to "الملفات"
+        )
+        for (tab in tabs) {
+            val view = TextView(this)
+            view.text = tab.second
+            view.setTextColor(if (tab.first == active) Color.WHITE else Design.TEXT_DIM)
+            view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            view.gravity = Gravity.CENTER
+            view.isClickable = true
+            view.setPadding(dp(20), dp(10), dp(20), dp(10))
+            view.setOnClickListener { showPanel(tab.first) }
+            if (tab.first == active) {
+                view.background = Design.surface(this, Design.ACCENT_DEEP, Design.RADIUS_PILL, Design.ACCENT)
+                view.isFocusable = true
+            } else {
+                Design.focusable(view, this, Design.SURFACE, Design.SURFACE_HIGH, Design.RADIUS_PILL)
+            }
+            val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(46))
+            params.marginEnd = dp(8)
+            view.layoutParams = params
+            strip.addView(view)
+        }
+        return strip
+    }
+
+    private fun filesTab(list: LinearLayout) {
+        val passwordLine = TextView(this)
+        passwordLine.text = "كلمة سر النقل والتثبيت: " + Transfers.password(this)
+        passwordLine.setTextColor(0xFF4DA3FF.toInt())
+        passwordLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
+        passwordLine.setPadding(dp(18), dp(12), dp(18), dp(12))
+        list.addView(passwordLine)
+
+        row(list, "كلمة سر جديدة", "بتتغير على طول وبتظهر هنا") {
+            Transfers.rotatePassword(this)
+            showPanel(PANEL_FILES)
+        }
+        row(list, "استقبال ملفات من الموبايل", "المستقبل شغال على البورت " + Transfers.UPLOAD_PORT) {
+            showStatus("من الموبايل: «إرسال ملف للتلفزيون» واكتب كلمة السر " + Transfers.password(this), false)
+        }
+        if (!Transfers.canInstall(this)) {
+            row(list, "لازم تسمح بالتثبيت", "إعدادات ← تثبيت تطبيقات غير معروفة") {
+                Transfers.openInstallSettings(this)
+            }
+        }
+        val pending = lastReceived
+        if (pending != null && pending.exists()) {
+            row(list, "تثبيت " + pending.name, Transfers.sizeLabel(pending.length()) + " · وصل من الموبايل") {
+                val error = Transfers.installFile(this, pending)
+                if (error != null) showStatus(error, false)
+            }
+        }
+
+        val downloads = Transfers.downloads(this)
+        if (downloads.length() == 0) {
+            row(list, "مفيش تحميلات لسه", "أي ملف تنزله من المتصفح يظهر هنا") { closePanel() }
+            return
+        }
+        for (index in 0 until downloads.length()) {
+            val entry = downloads.optJSONObject(index) ?: continue
+            val id = entry.optLong("id")
+            val name = entry.optString("name")
+            val size = entry.optLong("size")
+            val date = entry.optLong("date")
+            val status = entry.optInt("status")
+            val mime = entry.optString("mime")
+            val sub = Transfers.sizeLabel(size) + " · " + Transfers.dateLabel(date) + " · " + Transfers.statusLabel(status)
+            val isApk = name.lowercase(Locale.US).endsWith(".apk")
+            row(list, name, sub) {
+                val error = if (isApk) installDownloaded(id) else Transfers.openDownload(this, id, mime)
+                if (error != null) showStatus(error, false)
+            }
+        }
+    }
+
+    private fun installDownloaded(id: Long): String? {
+        if (!Transfers.canInstall(this)) return "لازم تسمح للتطبيق إنه يثبّت تطبيقات من الإعدادات"
+        val manager = getSystemService(DownloadManager::class.java) ?: return "مش لاقي التحميلات"
+        val uri = manager.getUriForDownloadedFile(id) ?: return "الملف مش موجود على الجهاز"
+        return try {
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            null
+        } catch (t: Throwable) {
+            "مش قادر أفتح المثبّت"
+        }
+    }
+
     private fun closePanel() {
         val view = panel ?: return
         root.removeView(view)
@@ -1377,6 +1482,14 @@ class MainActivity : Activity() {
         val server = ControlServer(Wire.CONTROL_PORT, controlHandler)
         server.start()
         control = server
+        uploads?.stop()
+        uploads = UploadServer(this, Transfers.UPLOAD_PORT) { file ->
+            runOnUiThread {
+                lastReceived = file
+                showStatus("وصل ملف من الموبايل: " + file.name + " — من «الملفات» تقدر تثبته", false)
+                showPanel(PANEL_FILES)
+            }
+        }.also { it.start() }
         Discovery.register(this, Wire.CONTROL_PORT)
     }
 
@@ -1611,6 +1724,8 @@ class MainActivity : Activity() {
         const val PANEL_DOWNLOADS = 3
         const val PANEL_QUICK = 4
         const val PANEL_IMAGES = 5
+        const val PANEL_CONTROL = 6
+        const val PANEL_FILES = 3
         const val MEDIUM_IMAGE_LIMIT = 500L * 1024L
         const val LIGHT_IMAGE_LIMIT = 150L * 1024L
         const val TRANSPARENT_GIF = "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
