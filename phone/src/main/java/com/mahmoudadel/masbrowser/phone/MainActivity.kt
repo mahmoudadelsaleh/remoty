@@ -46,6 +46,8 @@ class MainActivity : Activity() {
     private var currentPage = 0
     private var pageWidth = 0
     private var dragFrom = 0f
+    private val padRepeat = Handler(Looper.getMainLooper())
+    private var repeatTask: Runnable? = null
     private val pageTitles = listOf("التحكم", "مواقع سريعة", "الملفات")
     private val scanRequest = 21
     private val fileRequest = 22
@@ -296,25 +298,69 @@ class MainActivity : Activity() {
 
         root.addView(spacer(dp(12)))
 
+        val reversed = arrowsReversed()
+        val upPad = repeatPad("▲") { key("up") }
+        upPad.setOnTouchListener { v, event ->
+            if (event.pointerCount >= 2) {
+                stopPadRepeat()
+                key("top")
+                true
+            } else {
+                trackPadRelease(v, event)
+                false
+            }
+        }
         val upRow = LinearLayout(this)
         upRow.orientation = LinearLayout.HORIZONTAL
         upRow.gravity = Gravity.CENTER_HORIZONTAL
-        upRow.addView(pad("▲") { key("up") }, padParams())
+        upRow.addView(upPad, padParams())
         root.addView(upRow)
 
         val midRow = LinearLayout(this)
         midRow.orientation = LinearLayout.HORIZONTAL
         midRow.gravity = Gravity.CENTER_HORIZONTAL
-        midRow.addView(pad("◀") { key("left") }, padParams())
+        // His rule: the pad on the right sends LEFT, the pad on the left sends RIGHT.
+        val rightSideAction = if (reversed) "left" else "right"
+        val leftSideAction = if (reversed) "right" else "left"
+        midRow.addView(pad(if (rightSideAction == "left") "◀" else "▶") { key(rightSideAction) }, padParams())
         midRow.addView(pad("OK") { key("enter") }, padParams())
-        midRow.addView(pad("▶") { key("right") }, padParams())
+        midRow.addView(pad(if (leftSideAction == "left") "◀" else "▶") { key(leftSideAction) }, padParams())
         root.addView(midRow)
 
+        val downPad = repeatPad("▼") { key("down") }
+        downPad.setOnTouchListener { v, event ->
+            if (event.pointerCount >= 2) {
+                stopPadRepeat()
+                key("bottom")
+                true
+            } else {
+                trackPadRelease(v, event)
+                false
+            }
+        }
         val downRow = LinearLayout(this)
         downRow.orientation = LinearLayout.HORIZONTAL
         downRow.gravity = Gravity.CENTER_HORIZONTAL
-        downRow.addView(pad("▼") { key("down") }, padParams())
+        downRow.addView(downPad, padParams())
         root.addView(downRow)
+
+        root.addView(spacer(dp(8)))
+
+        val pageRow = LinearLayout(this)
+        pageRow.orientation = LinearLayout.HORIZONTAL
+        pageRow.gravity = Gravity.CENTER_HORIZONTAL
+        pageRow.addView(pagePad("▲ صفحة") { key("pageup") }, { key("top") })
+        pageRow.addView(pagePad("▼ صفحة") { key("pagedown") }, { key("bottom") })
+        root.addView(pageRow)
+
+        val arrowsRow = LinearLayout(this)
+        arrowsRow.orientation = LinearLayout.HORIZONTAL
+        arrowsRow.setPadding(0, dp(8), 0, 0)
+        arrowsRow.addView(button(if (reversed) "اتجاه الأسهم: معكوس ✓" else "اتجاه الأسهم: عادي") {
+            prefs.edit().putBoolean("reverse_arrows", !reversed).apply()
+            recreate()
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(arrowsRow)
 
         root.addView(spacer(dp(10)))
 
@@ -411,7 +457,7 @@ class MainActivity : Activity() {
         val view = TextView(this)
         view.text = label
         view.setTextColor(Design.TEXT)
-        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
         view.gravity = Gravity.CENTER
         view.background = Design.surface(this, Design.SURFACE_HIGH, Design.RADIUS_CARD)
         view.isClickable = true
@@ -420,10 +466,60 @@ class MainActivity : Activity() {
     }
 
     private fun padParams(): LinearLayout.LayoutParams {
-        val params = LinearLayout.LayoutParams(dp(96), dp(72))
-        params.marginStart = dp(6)
-        params.marginEnd = dp(6)
+        val params = LinearLayout.LayoutParams(dp(84), dp(62))
+        params.marginStart = dp(5)
+        params.marginEnd = dp(5)
         return params
+    }
+
+    private fun arrowsReversed(): Boolean = prefs.getBoolean("reverse_arrows", true)
+
+    /** A pad that repeats while held: one press, then 400ms, then every 80ms. */
+    private fun repeatPad(label: String, action: () -> Unit): TextView {
+        val view = pad(label, action)
+        view.setOnLongClickListener {
+            startPadRepeat(action)
+            true
+        }
+        return view
+    }
+
+    private fun startPadRepeat(action: () -> Unit) {
+        stopPadRepeat()
+        val task = object : Runnable {
+            override fun run() {
+                action()
+                padRepeat.postDelayed(this, 80)
+            }
+        }
+        repeatTask = task
+        padRepeat.postDelayed(task, 400)
+    }
+
+    private fun stopPadRepeat() {
+        repeatTask?.let { padRepeat.removeCallbacks(it) }
+        repeatTask = null
+    }
+
+    private fun trackPadRelease(view: View, event: MotionEvent) {
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+            stopPadRepeat()
+        }
+    }
+
+    /** Page up / page down, with a long press for the very top or bottom. */
+    private fun pagePad(label: String, action: () -> Unit, jump: () -> Unit): TextView {
+        val view = pad(label, action)
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        view.setOnLongClickListener {
+            jump()
+            true
+        }
+        val params = LinearLayout.LayoutParams(dp(150), dp(52))
+        params.marginStart = dp(5)
+        params.marginEnd = dp(5)
+        view.layoutParams = params
+        return view
     }
 
     private fun spacer(height: Int): View {

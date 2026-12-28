@@ -2436,6 +2436,19 @@ class MainActivity : Activity() {
                 }
             }
             "enter", "ok" -> if (pointerMode) clickCursor() else submitOrCenter()
+            "top" -> web.evaluateJavascript("window.scrollTo({top:0,behavior:'smooth'});", null)
+            "bottom" -> web.evaluateJavascript(
+                "window.scrollTo({top:Math.max(document.body.scrollHeight,document.documentElement.scrollHeight),behavior:'smooth'});",
+                null
+            )
+            "pageup" -> web.evaluateJavascript(
+                "window.scrollBy({top:-Math.round(window.innerHeight*0.9),behavior:'smooth'});",
+                null
+            )
+            "pagedown" -> web.evaluateJavascript(
+                "window.scrollBy({top:Math.round(window.innerHeight*0.9),behavior:'smooth'});",
+                null
+            )
             "back" -> handleBack()
             "home" -> loadHome()
             "refresh" -> web.reload()
