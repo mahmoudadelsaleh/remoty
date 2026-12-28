@@ -12,10 +12,12 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -37,6 +39,13 @@ class MainActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private var remote: Remote? = null
     private var sending = false
+    private lateinit var pager: HorizontalScrollView
+    private lateinit var pagerContent: LinearLayout
+    private lateinit var quickPageBox: LinearLayout
+    private val pills = ArrayList<TextView>()
+    private var currentPage = 0
+    private var pageWidth = 0
+    private val pageTitles = listOf("التحكم", "مواقع سريعة", "الملفات")
     private val scanRequest = 21
     private val fileRequest = 22
 
@@ -77,12 +86,12 @@ class MainActivity : Activity() {
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
         root.setBackgroundColor(Design.BG)
-        root.setPadding(dp(18), dp(22), dp(18), dp(22))
+        root.setPadding(dp(18), dp(18), dp(18), 0)
 
         val header = LinearLayout(this)
         header.orientation = LinearLayout.HORIZONTAL
         header.gravity = Gravity.CENTER_VERTICAL
-        header.setPadding(0, 0, 0, dp(16))
+        header.setPadding(0, 0, 0, dp(12))
         val mark = TextView(this)
         mark.text = "M"
         mark.setTextColor(0xFF06111F.toInt())
@@ -105,6 +114,112 @@ class MainActivity : Activity() {
         titles.addView(subtitle)
         header.addView(titles, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(header)
+
+        statusView = TextView(this)
+        statusView.text = "مش متصل"
+        statusView.setTextColor(Design.TEXT_DIM)
+        statusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        statusView.setPadding(dp(12), dp(8), dp(12), dp(8))
+        statusView.background = Design.surface(this, Design.SURFACE, Design.RADIUS_PILL)
+        val statusParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        statusParams.bottomMargin = dp(10)
+        root.addView(statusView, statusParams)
+
+        val strip = LinearLayout(this)
+        strip.orientation = LinearLayout.HORIZONTAL
+        strip.setPadding(0, 0, 0, dp(10))
+        pageTitles.forEachIndexed { index, name ->
+            val pill = TextView(this)
+            pill.text = name
+            pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            pill.gravity = Gravity.CENTER
+            pill.setPadding(dp(10), dp(10), dp(10), dp(10))
+            pill.isClickable = true
+            pill.setOnClickListener { goToPage(index, true) }
+            val params = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            params.marginEnd = dp(8)
+            strip.addView(pill, params)
+            pills.add(pill)
+        }
+        root.addView(strip)
+
+        pager = HorizontalScrollView(this)
+        pager.isHorizontalScrollBarEnabled = false
+        pager.isFillViewport = false
+        pagerContent = LinearLayout(this)
+        pagerContent.orientation = LinearLayout.HORIZONTAL
+        pager.addView(pagerContent, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        root.addView(pager, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        pagerContent.addView(page(controlPage()))
+        pagerContent.addView(page(quickPage()))
+        pagerContent.addView(page(filesPage()))
+
+        pager.post { sizePages() }
+        pager.setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                pager.post { settle() }
+            }
+            false
+        }
+        pager.setOnScrollChangeListener { _, scrollX, _, _, _ -> followScroll(scrollX) }
+        paintPills()
+        setContentView(root)
+    }
+
+    private fun page(content: View): ScrollView {
+        val scroll = ScrollView(this)
+        scroll.isFillViewport = true
+        scroll.addView(content, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        return scroll
+    }
+
+    private fun sizePages() {
+        pageWidth = pager.width
+        if (pageWidth <= 0) return
+        for (i in 0 until pagerContent.childCount) {
+            pagerContent.getChildAt(i).layoutParams = LinearLayout.LayoutParams(pageWidth, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        pagerContent.requestLayout()
+        goToPage(currentPage, false)
+    }
+
+    private fun settle() {
+        if (pageWidth <= 0) return
+        goToPage(Math.round(pager.scrollX.toFloat() / pageWidth), true)
+    }
+
+    private fun goToPage(index: Int, smooth: Boolean) {
+        currentPage = index.coerceIn(0, pageTitles.size - 1)
+        if (pageWidth > 0) {
+            if (smooth) pager.smoothScrollTo(currentPage * pageWidth, 0) else pager.scrollTo(currentPage * pageWidth, 0)
+        }
+        paintPills()
+        if (currentPage == 1) refreshQuickPage()
+    }
+
+    private fun followScroll(scrollX: Int) {
+        if (pageWidth <= 0) return
+        val page = Math.round(scrollX.toFloat() / pageWidth).coerceIn(0, pageTitles.size - 1)
+        if (page != currentPage) {
+            currentPage = page
+            paintPills()
+            if (currentPage == 1) refreshQuickPage()
+        }
+    }
+
+    private fun paintPills() {
+        pills.forEachIndexed { index, pill ->
+            val active = index == currentPage
+            pill.setTextColor(if (active) Color.WHITE else Design.TEXT_DIM)
+            pill.background = if (active) Design.surface(this, Design.ACCENT_DEEP, Design.RADIUS_PILL, Design.ACCENT)
+            else Design.surface(this, Design.SURFACE, Design.RADIUS_PILL, Design.STROKE)
+        }
+    }
+
+    private fun controlPage(): View {
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
 
         val connectRow = LinearLayout(this)
         connectRow.orientation = LinearLayout.HORIZONTAL
@@ -138,23 +253,10 @@ class MainActivity : Activity() {
         val favRow = LinearLayout(this)
         favRow.orientation = LinearLayout.HORIZONTAL
         favRow.addView(button("المفضلة على التلفزيون") { showFavorites() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        favRow.addView(button("مواقع سريعة") { showQuickEditor() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         favRow.addView(button("حول") { showAbout() }, LinearLayout.LayoutParams(dp(90), ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(favRow)
 
-        val sendRow = LinearLayout(this)
-        sendRow.orientation = LinearLayout.HORIZONTAL
-        sendRow.setPadding(0, dp(10), 0, 0)
-        sendRow.addView(button("إرسال ملف للتلفزيون") { pickFile() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        root.addView(sendRow)
-
-        statusView = TextView(this)
-        statusView.text = "مش متصل"
-        statusView.setTextColor(Design.TEXT_DIM)
-        statusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-        statusView.setPadding(dp(12), dp(8), dp(12), dp(8))
-        statusView.setBackground(Design.surface(this, Design.SURFACE, Design.RADIUS_PILL))
-        root.addView(statusView)
+        root.addView(spacer(dp(10)))
 
         textField = EditText(this)
         textField.hint = "اكتب هنا… الكلام يظهر على التلفزيون"
@@ -221,15 +323,55 @@ class MainActivity : Activity() {
         root.addView(smartRow2)
 
         val hint = TextView(this)
-        hint.text = "لو الشاشة بتاعة التلفزيون بتقول \"اضغط على خانة الكتابة\"، اضغط عليها بالريموت الأول وبعدين اكتب من هنا."
+        hint.text = "لو الشاشة بتاعة التلفزيون بتقول: اضغط على خانة الكتابة، اضغط عليها بالريموت الأول وبعدين اكتب من هنا."
         hint.setTextColor(0xFF6F7A8A.toInt())
         hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        hint.setPadding(0, dp(14), 0, 0)
+        hint.setPadding(0, dp(14), 0, dp(18))
         root.addView(hint)
+        return root
+    }
 
-        val scroll = ScrollView(this)
-        scroll.addView(root)
-        setContentView(scroll)
+    private fun quickPage(): View {
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        val intro = TextView(this)
+        intro.text = "الترتيب هنا هو نفسه ترتيب المربعات على التلفزيون. ➡ يقدّم، ⬅ يأخّر، والتغيير بيوصل فورًا."
+        intro.setTextColor(Design.TEXT_DIM)
+        intro.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        intro.setPadding(0, 0, 0, dp(10))
+        root.addView(intro)
+        quickPageBox = LinearLayout(this)
+        quickPageBox.orientation = LinearLayout.VERTICAL
+        root.addView(quickPageBox)
+        val refresh = button("تحديث من التلفزيون") { refreshQuickPage() }
+        val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        params.topMargin = dp(10)
+        root.addView(refresh, params)
+        return root
+    }
+
+    private fun filesPage(): View {
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        val title = TextView(this)
+        title.text = "إرسال ملف للتلفزيون"
+        title.setTextColor(Design.TEXT)
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+        root.addView(title)
+        val note = TextView(this)
+        note.text = "اختار ملف من الموبايل، اكتب باسورد النقل اللي على شاشة التلفزيون، والملف يوصل على طول. لو الملف APK التلفزيون هيسأل على التثبيت."
+        note.setTextColor(Design.TEXT_DIM)
+        note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        note.setPadding(0, dp(6), 0, dp(12))
+        root.addView(note)
+        root.addView(button("إرسال ملف للتلفزيون") { pickFile() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val hint = TextView(this)
+        hint.text = "الباسورد بيتغير من التلفزيون: الملفات › كلمة سر جديدة. التثبيت والتوصيل بس اللي محتاجين باسورد، التحكم في التصفح مفتوح."
+        hint.setTextColor(0xFF6F7A8A.toInt())
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        hint.setPadding(0, dp(14), 0, dp(18))
+        root.addView(hint)
+        return root
     }
 
     private fun caption(text: String): TextView {
@@ -646,13 +788,17 @@ class MainActivity : Activity() {
 
     // region quick links editor (add, rename, reorder, delete)
 
-    private fun showQuickEditor() {
+    private fun refreshQuickPage() {
         val target = remote
         if (target == null) {
-            status("اتصل بالتلفزيون الأول")
+            quickPageBox.removeAllViews()
+            val off = TextView(this)
+            off.text = "اتصل بالتلفزيون الأول — الصفحة دي بتقرا المواقع السريعة من عليه."
+            off.setTextColor(Design.TEXT_DIM)
+            off.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            quickPageBox.addView(off)
             return
         }
-        status("بجيب المواقع السريعة…")
         worker.execute {
             val json = target.control("/quick")
             val items = ArrayList<Pair<String, String>>()
@@ -665,27 +811,20 @@ class MainActivity : Activity() {
                     items.add(Pair(o.optString("t", url), url))
                 }
             }
-            main.post { status("متصل — عدّل الترتيب من تحت"); quickDialog(items) }
+            main.post { fillQuickPage(items) }
         }
     }
 
-    private fun quickDialog(items: List<Pair<String, String>>) {
-        val box = LinearLayout(this)
-        box.orientation = LinearLayout.VERTICAL
-        box.setPadding(dp(16), dp(8), dp(16), dp(8))
-
-        val intro = TextView(this)
-        intro.text = "الترتيب ده هو نفسه ترتيب المربعات في الرئيسية. ➡ يقدّم، ⬅ يأخّر."
-        intro.setTextColor(Design.TEXT_DIM)
-        intro.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-        intro.setPadding(0, 0, 0, dp(10))
-        box.addView(intro)
+    private fun fillQuickPage(items: List<Pair<String, String>>) {
+        val box = quickPageBox
+        box.removeAllViews()
 
         if (items.isEmpty()) {
             val empty = TextView(this)
             empty.text = "مفيش روابط سريعة لسه — ضيف واحد من تحت."
             empty.setTextColor(Design.TEXT_DIM)
             empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            empty.setPadding(0, 0, 0, dp(10))
             box.addView(empty)
         }
 
@@ -725,7 +864,7 @@ class MainActivity : Activity() {
         addLabel.text = "＋ إضافة رابط سريع"
         addLabel.setTextColor(Design.TEXT)
         addLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-        addLabel.setPadding(0, dp(10), 0, dp(6))
+        addLabel.setPadding(0, dp(12), 0, dp(6))
         box.addView(addLabel)
 
         val nameField = field("الاسم", 0)
@@ -744,14 +883,6 @@ class MainActivity : Activity() {
             }
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         box.addView(addRow)
-
-        val scroll = ScrollView(this)
-        scroll.addView(box)
-        AlertDialog.Builder(this)
-            .setTitle("مواقع سريعة على التلفزيون")
-            .setView(scroll)
-            .setPositiveButton("تمام", null)
-            .show()
     }
 
     private fun small(label: String, color: Int, onClick: () -> Unit): TextView {
@@ -776,7 +907,7 @@ class MainActivity : Activity() {
         worker.execute {
             val result = target.control(path)
             main.post {
-                if (result == null) status("التلفزيون مش واصل") else showQuickEditor()
+                if (result == null) status("التلفزيون مش واصل") else refreshQuickPage()
             }
         }
     }

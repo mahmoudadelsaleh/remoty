@@ -61,6 +61,9 @@ class MainActivity : Activity() {
 
     private var panel: View? = null
     private var panelKind = 0
+    private var sheetTitle: TextView? = null
+    private var sheetContent: LinearLayout? = null
+    private val sheetPills = HashMap<Int, TextView>()
     private var qrOverlay: View? = null
     private var dialog: View? = null
     private var fullscreenView: View? = null
@@ -771,22 +774,60 @@ class MainActivity : Activity() {
     // region panels
 
     private fun showPanel(kind: Int) {
+        if (panel != null && sheetContent != null && kind in tabKinds()) {
+            fillPanel(kind, false)
+            return
+        }
+        buildSheet(kind)
+    }
+
+    private fun tabKinds(): List<Int> = listOf(PANEL_MENU, PANEL_QUICK, PANEL_CONTROL, PANEL_FILES)
+
+    private fun buildSheet(kind: Int) {
         closePanel()
         panelKind = kind
+        sheetPills.clear()
+
         val box = FrameLayout(this)
         box.setBackgroundColor(0xFA0A0E14.toInt())
-        val scroll = ScrollView(this)
-        val list = LinearLayout(this)
-        list.orientation = LinearLayout.VERTICAL
-        list.setPadding(dp(56), dp(26), dp(56), dp(30))
+
+        val column = LinearLayout(this)
+        column.orientation = LinearLayout.VERTICAL
+        column.setPadding(dp(56), dp(26), dp(56), 0)
 
         val title = TextView(this)
         title.text = panelTitle(kind)
         title.setTextColor(Design.TEXT)
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
-        title.setPadding(0, 0, 0, dp(16))
-        list.addView(title)
-        list.addView(tabStrip(kind))
+        title.setPadding(0, 0, 0, dp(14))
+        column.addView(title)
+        sheetTitle = title
+
+        val strip = tabStrip(kind)
+        strip.setPadding(0, 0, 0, dp(16))
+        column.addView(strip)
+
+        val scroll = ScrollView(this)
+        val list = LinearLayout(this)
+        list.orientation = LinearLayout.VERTICAL
+        list.setPadding(0, 0, 0, dp(30))
+        scroll.addView(list)
+        column.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        sheetContent = list
+
+        box.addView(column, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        root.addView(box, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        panel = box
+        fillPanel(kind, true)
+    }
+
+    /** Swaps the sheet body while the pill strip stays put, so D-pad focus never jumps. */
+    private fun fillPanel(kind: Int, grabFocus: Boolean) {
+        val list = sheetContent ?: return
+        panelKind = kind
+        list.removeAllViews()
+        sheetTitle?.text = panelTitle(kind)
+        paintStrip(kind)
 
         when (kind) {
             PANEL_MENU -> {
@@ -892,12 +933,9 @@ class MainActivity : Activity() {
             PANEL_FILES -> filesTab(list)
         }
 
-        scroll.addView(list)
-        box.addView(scroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        root.addView(box, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        panel = box
-        if (list.childCount > 1) list.getChildAt(1).requestFocus()
+        if (grabFocus && list.childCount > 0) list.getChildAt(0).requestFocus()
     }
+
 
     private fun panelTitle(kind: Int): String = when (kind) {
         PANEL_BOOKMARKS -> "المفضلة"
@@ -1288,7 +1326,6 @@ class MainActivity : Activity() {
     private fun tabStrip(active: Int): LinearLayout {
         val strip = LinearLayout(this)
         strip.orientation = LinearLayout.HORIZONTAL
-        strip.setPadding(0, 0, 0, dp(14))
         val tabs = listOf(
             PANEL_MENU to "إعدادات",
             PANEL_QUICK to "مواقع سريعة",
@@ -1298,24 +1335,33 @@ class MainActivity : Activity() {
         for (tab in tabs) {
             val view = TextView(this)
             view.text = tab.second
-            view.setTextColor(if (tab.first == active) Color.WHITE else Design.TEXT_DIM)
             view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
             view.gravity = Gravity.CENTER
             view.isClickable = true
+            view.isFocusable = true
             view.setPadding(dp(20), dp(10), dp(20), dp(10))
-            view.setOnClickListener { showPanel(tab.first) }
-            if (tab.first == active) {
-                view.background = Design.surface(this, Design.ACCENT_DEEP, Design.RADIUS_PILL, Design.ACCENT)
-                view.isFocusable = true
-            } else {
-                Design.focusable(view, this, Design.SURFACE, Design.SURFACE_HIGH, Design.RADIUS_PILL)
+            view.setOnClickListener { fillPanel(tab.first, false) }
+            view.setOnFocusChangeListener { _, hasFocus ->
+                if (hasFocus && tab.first != panelKind) fillPanel(tab.first, false)
             }
             val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(46))
             params.marginEnd = dp(8)
             view.layoutParams = params
             strip.addView(view)
+            sheetPills[tab.first] = view
         }
+        paintStrip(active)
         return strip
+    }
+
+    /** The pill that matches the visible tab: filled accent, the rest quiet surfaces. */
+    private fun paintStrip(active: Int) {
+        for ((kind, pill) in sheetPills) {
+            val on = kind == active
+            pill.setTextColor(if (on) Color.WHITE else Design.TEXT_DIM)
+            pill.background = if (on) Design.surface(this, Design.ACCENT_DEEP, Design.RADIUS_PILL, Design.ACCENT)
+            else Design.surface(this, Design.SURFACE, Design.RADIUS_PILL, Design.STROKE)
+        }
     }
 
     private fun filesTab(list: LinearLayout) {
