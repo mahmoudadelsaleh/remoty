@@ -1,5 +1,7 @@
 package com.mahmoudadel.masbrowser.tv
 
+import java.util.Locale
+
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
@@ -196,13 +198,13 @@ class IptvActivity : Activity() {
         for (group in groups) groupsBox.addView(groupRow(group))
 
         channelsBox.removeAllViews()
-        val query = searchField.text.toString().trim().lowercase()
+        val query = Digits.latin(searchField.text.toString().trim()).lowercase(Locale.US)
         val favourites = Iptv.favourites(this)
         var shown = 0
         for (channel in channels) {
             if (selectedGroup == FAV && !favourites.contains(channel.url)) continue
             if (selectedGroup != ALL && selectedGroup != FAV && channel.group != selectedGroup) continue
-            if (query.isNotEmpty() && !channel.name.lowercase().contains(query)) continue
+            if (query.isNotEmpty() && !channel.name.lowercase(Locale.US).contains(query)) continue
             channelsBox.addView(channelRow(channel, favourites.contains(channel.url)))
             shown++
             if (shown >= 400) break
@@ -409,7 +411,7 @@ class IptvActivity : Activity() {
         actions.addView(chip("حفظ") {
             val entry = Iptv.Playlist(
                 nameField.text.toString().trim(),
-                urlField.text.toString().trim(),
+                Digits.latin(urlField.text.toString().trim()),
                 userField.text.toString().trim(),
                 passField.text.toString().trim()
             )

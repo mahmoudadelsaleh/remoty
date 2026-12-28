@@ -247,9 +247,13 @@ class MainActivity : Activity() {
     }
 
     private fun connect(silent: Boolean) {
-        val ip = ipField.text.toString().trim()
-        val port = portField.text.toString().trim().toIntOrNull() ?: Wire.CONTROL_PORT
-        val pin = pinField.text.toString().trim()
+        val ip = Digits.latin(ipField.text.toString().trim())
+        val port = Digits.digitsOnly(portField.text.toString()).toIntOrNull() ?: Wire.CONTROL_PORT
+        val pin = Digits.digitsOnly(pinField.text.toString())
+        // Write the Latin form back so what he sees is what the TV sees.
+        if (ipField.text.toString() != ip) ipField.setText(ip)
+        if (portField.text.toString() != port.toString()) portField.setText(port.toString())
+        if (pinField.text.toString() != pin) pinField.setText(pin)
         if (ip.isEmpty()) {
             if (!silent) status("اكتب IP التلفزيون أو اضغط بحث في الشبكة")
             return
@@ -285,7 +289,7 @@ class MainActivity : Activity() {
     }
 
     private fun applyPayload(payload: String) {
-        val match = Regex("^(?:masbrowser|http)://([^:/\\s]+):(\\d+)/pin/(\\d+)").find(payload.trim())
+        val match = Regex("^(?:masbrowser|http)://([^:/\\s]+):(\\d+)/pin/(\\d+)").find(Digits.latin(payload.trim()))
         if (match == null) {
             status("الـ QR ده مش بتاع Mas Browser")
             return
@@ -448,7 +452,7 @@ class MainActivity : Activity() {
 
     private fun openUrl() {
         val target = remote ?: return
-        val raw = urlField.text.toString().trim()
+        val raw = Digits.latin(urlField.text.toString().trim())
         if (raw.isEmpty()) return
         val url = if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "https://" + raw
         worker.execute {

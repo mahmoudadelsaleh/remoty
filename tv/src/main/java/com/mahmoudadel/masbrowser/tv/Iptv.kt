@@ -1,5 +1,7 @@
 package com.mahmoudadel.masbrowser.tv
 
+import java.util.Locale
+
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
@@ -161,7 +163,7 @@ object Iptv {
                 group = attribute(trimmed, "group-title")
                 logo = attribute(trimmed, "tvg-logo")
             } else if (trimmed.isNotEmpty() && !trimmed.startsWith("#")) {
-                val lower = trimmed.lowercase()
+                val lower = trimmed.lowercase(Locale.US)
                 if (lower.startsWith("http") || lower.startsWith("rtsp") || lower.startsWith("rtmp") || lower.startsWith("udp") || lower.startsWith("mms")) {
                     out.add(Channel(name.ifBlank { trimmed }, trimmed, group.ifBlank { "غير مصنف" }, logo))
                 }

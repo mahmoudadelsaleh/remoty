@@ -1,5 +1,7 @@
 package com.mahmoudadel.masbrowser.tv
 
+import java.util.Locale
+
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
@@ -13,12 +15,19 @@ class Store(context: Context) {
 
     fun pin(): String {
         val existing = prefs.getString("pin", null)
-        if (existing != null && existing.length == 4) return existing
+        if (existing != null) {
+            val normalised = Digits.digitsOnly(existing)
+            if (normalised.length == 4) {
+                if (normalised != existing) prefs.edit().putString("pin", normalised).apply()
+                return normalised
+            }
+        }
         return rotatePin()
     }
 
     fun rotatePin(): String {
-        val fresh = "%04d".format(SecureRandom().nextInt(10000))
+        // Locale.US on purpose: the PIN is digits typed on the phone, never Arabic-Indic.
+        val fresh = String.format(Locale.US, "%04d", SecureRandom().nextInt(10000))
         prefs.edit().putString("pin", fresh).apply()
         return fresh
     }

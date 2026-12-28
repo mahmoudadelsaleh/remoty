@@ -1,5 +1,7 @@
 package com.mahmoudadel.masbrowser.tv
 
+import java.util.Locale
+
 import android.util.Log
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -73,7 +75,7 @@ class ControlServer(
             val requestLine = input.readLine() ?: return
             val parts = requestLine.split(" ")
             if (parts.size < 2) return
-            val method = parts[0].uppercase()
+            val method = parts[0].uppercase(Locale.US)
             val target = parts[1]
             var length = 0
             var givenPin = ""
@@ -82,7 +84,7 @@ class ControlServer(
                 if (line.isEmpty()) break
                 val colon = line.indexOf(':')
                 if (colon <= 0) continue
-                val name = line.substring(0, colon).trim().lowercase()
+                val name = line.substring(0, colon).trim().lowercase(Locale.US)
                 val value = line.substring(colon + 1).trim()
                 when (name) {
                     "content-length" -> length = value.toIntOrNull() ?: 0
@@ -110,7 +112,7 @@ class ControlServer(
                     put("version", Wire.APP_VERSION)
                     put("pinRequired", true)
                 }
-                effectivePin != pin() -> {
+                Digits.latin(effectivePin).trim() != Digits.latin(pin()).trim() -> {
                     code = 401
                     response = JSONObject().put("error", "pin")
                 }

@@ -1,5 +1,7 @@
 package com.mahmoudadel.masbrowser.tv
 
+import java.util.Locale
+
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.DownloadManager
@@ -232,7 +234,7 @@ class MainActivity : Activity() {
     }
 
     private fun normalize(raw: String): String {
-        val text = raw.trim()
+        val text = Digits.latin(raw.trim())
         if (text.isEmpty()) return Wire.HOME_URL
         if (text == "home" || text == "about:home") return Wire.HOME_URL
         if (text.startsWith("http://") || text.startsWith("https://") || text.startsWith("about:") || text.startsWith("data:")) return text
@@ -502,7 +504,7 @@ class MainActivity : Activity() {
     }
 
     private fun intercept(url: String): Boolean {
-        val scheme = Uri.parse(url).scheme?.lowercase() ?: ""
+        val scheme = Uri.parse(url).scheme?.lowercase(Locale.US) ?: ""
         return when (scheme) {
             "http", "https", "about", "data", "file", "javascript" -> false
             "mailto", "tel", "sms", "market", "intent" -> {
@@ -917,14 +919,14 @@ class MainActivity : Activity() {
         val startUrl = site?.url ?: if (currentUrl == Wire.HOME_URL) "" else currentUrl
         val startTitle = site?.title ?: (web.title ?: "")
         editDialog(if (site == null) "إضافة للمفضلة" else "تعديل المفضلة", startTitle, startUrl) { title, url ->
-            store.saveBookmark(index, title, url)
+            store.saveBookmark(index, title, Digits.latin(url))
             showPanel(PANEL_BOOKMARKS)
         }
     }
 
     private fun editQuick(index: Int, site: Store.Site?) {
         editDialog(if (site == null) "إضافة رابط سريع" else "تعديل رابط سريع", site?.title ?: "", site?.url ?: "") { title, url ->
-            store.saveQuick(index, title, url)
+            store.saveQuick(index, title, Digits.latin(url))
             loadHome()
             showPanel(PANEL_QUICK)
         }
@@ -1012,9 +1014,9 @@ class MainActivity : Activity() {
             return
         }
         var name = URLUtil.guessFileName(url, contentDisposition, mimeType)
-        val lowerUrl = url.lowercase()
+        val lowerUrl = url.lowercase(Locale.US)
         val isPlaylist = lowerUrl.contains(".m3u8") || lowerUrl.contains(".m3u") || (mimeType?.lowercase()?.contains("mpegurl") == true)
-        if (isPlaylist && !name.lowercase().endsWith(".m3u") && !name.lowercase().endsWith(".m3u8")) {
+        if (isPlaylist && !name.lowercase(Locale.US).endsWith(".m3u") && !name.lowercase(Locale.US).endsWith(".m3u8")) {
             name = name + if (lowerUrl.contains(".m3u8")) ".m3u8" else ".m3u"
         }
         val request = DownloadManager.Request(Uri.parse(url))
@@ -1058,7 +1060,7 @@ class MainActivity : Activity() {
                 }
                 DownloadManager.STATUS_SUCCESSFUL -> {
                     downloadId = -1
-                    val lower = downloadName.lowercase()
+                    val lower = downloadName.lowercase(Locale.US)
                     val extra = if (lower.endsWith(".m3u") || lower.endsWith(".m3u8")) " — قائمة تشغيل، تقدر تضيفها في IPTV" else ""
                     showStatus("خلص التحميل في مجلد Download/Mas Browser: " + downloadName + extra, false)
                 }
