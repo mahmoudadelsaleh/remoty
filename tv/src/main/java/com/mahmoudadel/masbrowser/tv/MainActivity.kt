@@ -335,6 +335,7 @@ class MainActivity : Activity() {
         builder.append(".hint{margin-top:16px;color:#8a93a3;font-size:17px}")
         builder.append(".sect{font-size:22px;color:#b9c4d4;margin:6px 0 14px}")
         builder.append(".card.add{border-style:dashed;border-color:#33506f}")
+        builder.append(".card.iptv{border-color:#2f6feb}")
         builder.append(".pair{display:flex;align-items:center;gap:26px;background:#151c26;border:2px solid #1f2a38;border-radius:20px;padding:20px 26px;margin-bottom:26px;width:max-content}")
         builder.append(".pair img{width:300px;height:300px;background:#fff;border-radius:12px;padding:8px}")
         builder.append(".pair .pt{font-size:26px;margin-bottom:10px}.pair .pin{font-size:34px;letter-spacing:6px;color:#4da3ff}")
@@ -362,6 +363,7 @@ class MainActivity : Activity() {
         for (pair in fixed) {
             if (top.none { it.url == pair.second }) builder.append(card(pair.first, pair.second))
         }
+        builder.append("<div class=\"card iptv\" tabindex=\"0\" onclick=\"MasHome.iptv()\"><div class=\"t\">IPTV</div><div class=\"u\">قوائم التشغيل والقنوات</div></div>")
         builder.append("</div>")
         builder.append("<div class=\"note\">مواقع الفيديو المحمية (نتفليكس وديزني وشبهها) مش هتشتغل جوه المتصفح ده، لأنها محتاجة Widevine مش موجود في WebView. يوتيوب والمواقع العادية شغالة.</div>")
         builder.append("<div class=\"hint\">للتحكم من الموبايل: افتح تطبيق Mas Browser على الموبايل، اكتب الـ IP والـ PIN اللي تحت على الشاشة.</div>")
@@ -481,6 +483,11 @@ class MainActivity : Activity() {
                 store.toggleBookmark(url, title)
                 loadHome()
             }
+        }
+
+        @JavascriptInterface
+        fun iptv() {
+            runOnUiThread { openIptv() }
         }
 
         @JavascriptInterface
@@ -656,6 +663,7 @@ class MainActivity : Activity() {
                 row(list, "تحديث", "") { web.reload(); closePanel() }
                 row(list, "المفضلة ★", "تعديل وترتيب وحذف") { showPanel(PANEL_BOOKMARKS) }
                 row(list, "روابط سريعة", "اللي يظهر على الرئيسية") { showPanel(PANEL_QUICK) }
+                row(list, "IPTV — القنوات", "قوائم التشغيل والقنوات المفضلة") { openIptv() }
                 row(list, "السجل", "آخر المواقع") { showPanel(PANEL_HISTORY) }
                 row(list, "التحميلات ⬇", "الملفات اللي نزلت") { showPanel(PANEL_DOWNLOADS) }
                 row(list, if (pointerMode) "وضع المؤشر: شغال" else "وضع المؤشر: مقفول", "للصفحات اللي محتاجة ماوس") { togglePointer() }
@@ -753,6 +761,15 @@ class MainActivity : Activity() {
         val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         params.bottomMargin = dp(8)
         parent.addView(item, params)
+    }
+
+    private fun openIptv() {
+        closePanel()
+        try {
+            startActivity(Intent(this, IptvActivity::class.java))
+        } catch (t: Throwable) {
+            showStatus("مش قادر أفتح قسم IPTV", false)
+        }
     }
 
     private fun controlPayload(): String = Qr.payload(localIp(), Wire.CONTROL_PORT, store.pin())
@@ -994,7 +1011,12 @@ class MainActivity : Activity() {
             showStatus("التحميل من الرابط ده مش مدعوم. جرّب زرار التحميل في الصفحة نفسه.", false)
             return
         }
-        val name = URLUtil.guessFileName(url, contentDisposition, mimeType)
+        var name = URLUtil.guessFileName(url, contentDisposition, mimeType)
+        val lowerUrl = url.lowercase()
+        val isPlaylist = lowerUrl.contains(".m3u8") || lowerUrl.contains(".m3u") || (mimeType?.lowercase()?.contains("mpegurl") == true)
+        if (isPlaylist && !name.lowercase().endsWith(".m3u") && !name.lowercase().endsWith(".m3u8")) {
+            name = name + if (lowerUrl.contains(".m3u8")) ".m3u8" else ".m3u"
+        }
         val request = DownloadManager.Request(Uri.parse(url))
         request.setTitle(name)
         request.setDescription("Mas Browser")
@@ -1002,7 +1024,7 @@ class MainActivity : Activity() {
         request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "Mas Browser/" + name)
         request.setAllowedOverMetered(true)
         request.setAllowedOverRoaming(true)
-        if (!mimeType.isNullOrBlank()) request.setMimeType(mimeType)
+        if (isPlaylist) request.setMimeType("audio/x-mpegurl") else if (!mimeType.isNullOrBlank()) request.setMimeType(mimeType)
         val cookie = CookieManager.getInstance().getCookie(url)
         if (!cookie.isNullOrBlank()) request.addRequestHeader("Cookie", cookie)
         if (!userAgent.isNullOrBlank()) request.addRequestHeader("User-Agent", userAgent)
@@ -1036,7 +1058,9 @@ class MainActivity : Activity() {
                 }
                 DownloadManager.STATUS_SUCCESSFUL -> {
                     downloadId = -1
-                    showStatus("خلص التحميل في مجلد Download/Mas Browser: " + downloadName, false)
+                    val lower = downloadName.lowercase()
+                    val extra = if (lower.endsWith(".m3u") || lower.endsWith(".m3u8")) " — قائمة تشغيل، تقدر تضيفها في IPTV" else ""
+                    showStatus("خلص التحميل في مجلد Download/Mas Browser: " + downloadName + extra, false)
                 }
                 DownloadManager.STATUS_FAILED -> {
                     val reason = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
