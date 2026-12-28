@@ -38,6 +38,13 @@ class Store(context: Context) {
             prefs.edit().putString("search_engine", value).apply()
         }
 
+    /** The no-PIN warning is shown once, then lives in About. */
+    var seenNoPin: Boolean
+        get() = prefs.getBoolean("seen_no_pin", false)
+        set(value) {
+            prefs.edit().putBoolean("seen_no_pin", value).apply()
+        }
+
     /** Night is the default; day is for a bright room. */
     var nightMode: Boolean
         get() = prefs.getBoolean("night_mode", true)

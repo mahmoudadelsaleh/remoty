@@ -348,24 +348,13 @@ class MainActivity : Activity() {
         smartRow2.addView(button("خروج") { confirmExit() }, LinearLayout.LayoutParams(dp(84), ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(smartRow2)
 
-        val hint = TextView(this)
-        hint.text = "لو الشاشة بتاعة التلفزيون بتقول: اضغط على خانة الكتابة، اضغط عليها بالريموت الأول وبعدين اكتب من هنا."
-        hint.setTextColor(0xFF6F7A8A.toInt())
-        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        hint.setPadding(0, dp(14), 0, dp(18))
-        root.addView(hint)
+        root.addView(spacer(dp(18)))
         return root
     }
 
     private fun quickPage(): View {
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
-        val intro = TextView(this)
-        intro.text = "الترتيب هنا هو نفسه ترتيب المربعات على التلفزيون. ➡ يقدّم، ⬅ يأخّر، والتغيير بيوصل فورًا."
-        intro.setTextColor(Design.TEXT_DIM)
-        intro.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-        intro.setPadding(0, 0, 0, dp(10))
-        root.addView(intro)
         quickPageBox = LinearLayout(this)
         quickPageBox.orientation = LinearLayout.VERTICAL
         root.addView(quickPageBox)
@@ -384,19 +373,9 @@ class MainActivity : Activity() {
         title.setTextColor(Design.TEXT)
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
         root.addView(title)
-        val note = TextView(this)
-        note.text = "اختار ملف من الموبايل، اكتب باسورد النقل اللي على شاشة التلفزيون، والملف يوصل على طول. لو الملف APK التلفزيون هيسأل على التثبيت."
-        note.setTextColor(Design.TEXT_DIM)
-        note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-        note.setPadding(0, dp(6), 0, dp(12))
-        root.addView(note)
+        root.addView(spacer(dp(10)))
         root.addView(button("إرسال ملف للتلفزيون") { pickFile() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        val hint = TextView(this)
-        hint.text = "الباسورد بيتغير من التلفزيون: الملفات › كلمة سر جديدة. التثبيت والتوصيل بس اللي محتاجين باسورد، التحكم في التصفح مفتوح."
-        hint.setTextColor(0xFF6F7A8A.toInt())
-        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        hint.setPadding(0, dp(14), 0, dp(18))
-        root.addView(hint)
+        root.addView(spacer(dp(18)))
         return root
     }
 

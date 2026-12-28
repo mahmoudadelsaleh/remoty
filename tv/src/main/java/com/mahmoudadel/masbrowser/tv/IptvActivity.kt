@@ -371,13 +371,6 @@ class IptvActivity : Activity() {
             box.addView(row, params)
         }
 
-        val hint = TextView(this)
-        hint.text = "لينك m3u أو m3u8 لوحده، أو host:port مع يوزر وباسورد (Xtream)."
-        hint.setTextColor(0xFF8A93A3.toInt())
-        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-        hint.setPadding(0, dp(12), 0, 0)
-        box.addView(hint)
-
         val overlay = FrameLayout(this)
         overlay.setBackgroundColor(0xE6000000.toInt())
         overlay.addView(box, FrameLayout.LayoutParams(dp(720), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))

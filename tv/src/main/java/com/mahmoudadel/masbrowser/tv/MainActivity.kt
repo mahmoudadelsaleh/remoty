@@ -110,6 +110,10 @@ class MainActivity : Activity() {
         Design.applyTheme(store.nightMode)
         imageMode = store.imageMode
         buildUi()
+        if (!store.seenNoPin) {
+            store.seenNoPin = true
+            showStatus("مفيش PIN: أي جهاز على نفس الواي فاي يقدر يتحكم — التفاصيل في حول التطبيق", false)
+        }
         val verdict = LicenseHooks.entitlement.check(this)
         if (!verdict.licensed) {
             showStatus("التطبيق مش مفعّل: " + verdict.detail, false)
@@ -1160,21 +1164,9 @@ class MainActivity : Activity() {
                 imageRow(list, "medium", "متوسطة", "بتشيل الصور الأكبر من 500 كيلوبايت بس")
                 imageRow(list, "light", "خفيفة", "بتشيل الصور الأكبر من 150 كيلوبايت")
                 imageRow(list, "none", "بدون صور", "أسرع حاجة — مفيش صور خالص، الأيقونات الصغيرة بس اللي بترسم")
-                val note = TextView(this)
-                note.text = "لو الصفحة نفسها صورة (لينك صورة مباشر) بتتحمّل دايمًا. الصور الصغيرة والأيقونات بتفضل زي ما هي."
-                note.setTextColor(0xFF8A93A3.toInt())
-                note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                note.setPadding(0, dp(14), 0, 0)
-                list.addView(note)
             }
             PANEL_QUICK -> {
                 val items = store.quickLinks()
-                val hint = TextView(this)
-                hint.text = "الترتيب ده هو نفسه ترتيب المربعات في الرئيسية. ➡ يقدّم الموقع، ⬅ يأخّره، ✎ تعديل، ✕ حذف."
-                hint.setTextColor(Design.TEXT_DIM)
-                hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                hint.setPadding(0, 0, 0, dp(14))
-                list.addView(hint)
                 row(list, "+ إضافة رابط سريع", "اسم ورابط تختارهم بنفسك") { editQuick(-1, null) }
                 if (items.isEmpty()) row(list, "مفيش روابط سريعة", "اضغط + إضافة فوق وتقدر ترتبهم بعد كده") { closePanel() }
                 items.forEachIndexed { index, site ->
@@ -1353,6 +1345,13 @@ class MainActivity : Activity() {
         line.setPadding(0, dp(8), 0, 0)
         box.addView(line)
 
+        val open = TextView(this)
+        open.text = "مفيش PIN على التحكم: أي جهاز على نفس الواي فاي يقدر يتحكم في المتصفح. النقل والتثبيت بس اللي عليهم كلمة سر."
+        open.setTextColor(0xFF8A93A3.toInt())
+        open.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        open.setPadding(0, dp(10), 0, 0)
+        box.addView(open)
+
         val drm = TextView(this)
         drm.text = "ملاحظة: مواقع الفيديو المحمية (نتفليكس وديزني وشبهها) مش هتشتغل جوه المتصفح، لأنها محتاجة Widevine. يوتيوب والمواقع العادية شغالة."
         drm.setTextColor(0xFF8A93A3.toInt())
@@ -1431,7 +1430,7 @@ class MainActivity : Activity() {
         column.addView(pin)
 
         val hint = TextView(this)
-        hint.text = "أو اكتب العنوان في تطبيق الموبايل — مفيش PIN، أي جهاز على نفس الواي فاي يقدر يتحكم. رجوع للإغلاق"
+        hint.text = "اكتب العنوان في تطبيق الموبايل أو امسح الكود"
         hint.setTextColor(0xFF8A93A3.toInt())
         hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
         hint.setPadding(0, dp(10), 0, 0)
