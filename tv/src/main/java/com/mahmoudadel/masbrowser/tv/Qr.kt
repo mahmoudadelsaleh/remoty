@@ -12,7 +12,7 @@ import java.io.ByteArrayOutputStream
 /** The QR that carries host, port and PIN in one payload the phone can scan. */
 object Qr {
 
-    fun payload(host: String, port: Int, pin: String): String = "masbrowser://" + host + ":" + port + "/pin/" + pin
+    fun payload(host: String, port: Int): String = "masbrowser://" + host + ":" + port
 
     fun bitmap(payload: String, size: Int): Bitmap? = try {
         val hints = mapOf<EncodeHintType, Any>(

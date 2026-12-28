@@ -28,12 +28,17 @@ object Diagnostics {
         lastAt = System.currentTimeMillis()
     }
 
-    fun line(port: Int): String {
+    fun line(port: Int, clients: List<Pair<String, Long>>): String {
         val head = "التحكم: " + serverState + " · بورت " + port
+        val who = if (clients.isEmpty()) {
+            "مفيش جهاز متصل"
+        } else {
+            clients.joinToString("، ") { client -> client.first + " (قبل " + client.second + " ث)" }
+        }
         if (requests == 0) {
-            return head + "\nمفيش طلبات لسه — لو الموبايل مش بيتصل، اتأكد إنه على نفس شبكة التلفزيون"
+            return head + "\n" + who + " · مفيش طلبات لسه — اتأكد إن الموبايل على نفس الشبكة"
         }
         val age = ((System.currentTimeMillis() - lastAt) / 1000L).toInt()
-        return head + "\nطلبات: " + requests + " · آخر: " + lastPath + " → " + lastCode + " · من " + lastFrom + " · قبل " + age + " ث"
+        return head + "\n" + who + " · طلبات: " + requests + " · آخر: " + lastPath + " → " + lastCode + " · قبل " + age + " ث"
     }
 }

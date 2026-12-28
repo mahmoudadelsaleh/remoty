@@ -84,7 +84,7 @@ class MainActivity : Activity() {
         startControl()
         main.post(diagTick)
         loadHome()
-        showPin(15000)
+        showControlInfo()
     }
 
     override fun onDestroy() {
@@ -179,7 +179,7 @@ class MainActivity : Activity() {
         root.addView(diagView, diagParams)
 
         setContentView(root)
-        updatePin()
+        updateControlInfo()
     }
 
     private fun chip(label: String, onClick: () -> Unit): TextView {
@@ -364,7 +364,7 @@ class MainActivity : Activity() {
         builder.append("<div class=\"sub\">متصفح التلفزيون — تحكم من الموبايل على نفس الشبكة</div>")
         builder.append("<div class=\"pair\"><img src=\"" + Qr.dataUri(controlPayload(), 420) + "\" alt=\"QR\">")
         builder.append("<div><div class=\"pt\">امسح الكود بالموبايل</div>")
-        builder.append("<div class=\"pin\">PIN " + store.pin() + "</div>")
+        builder.append("<div class=\"pin\">" + localIp() + ":" + Wire.CONTROL_PORT + "</div>")
         builder.append("<div class=\"addr\">" + localIp() + ":" + Wire.CONTROL_PORT + "</div></div></div>")
         val quick = store.quickLinks()
         if (quick.isNotEmpty()) {
@@ -385,7 +385,7 @@ class MainActivity : Activity() {
         builder.append("<div class=\"card iptv\" tabindex=\"0\" onclick=\"MasHome.iptv()\"><div class=\"t\">IPTV</div><div class=\"u\">قوائم التشغيل والقنوات</div></div>")
         builder.append("</div>")
         builder.append("<div class=\"note\">مواقع الفيديو المحمية (نتفليكس وديزني وشبهها) مش هتشتغل جوه المتصفح ده، لأنها محتاجة Widevine مش موجود في WebView. يوتيوب والمواقع العادية شغالة.</div>")
-        builder.append("<div class=\"hint\">للتحكم من الموبايل: افتح تطبيق Mas Browser على الموبايل، اكتب الـ IP والـ PIN اللي تحت على الشاشة.</div>")
+        builder.append("<div class=\"hint\">للتحكم من الموبايل: افتح تطبيق Mas Browser على الموبايل واضغط «امسح QR». أي جهاز على نفس الواي فاي يقدر يتحكم بالمتصفح — مفيش PIN.</div>")
         builder.append("</div></body></html>")
         return builder.toString()
     }
@@ -694,10 +694,20 @@ class MainActivity : Activity() {
                     closePanel()
                 }
                 row(list, "QR كبير للموبايل", "امسحه بكاميرا الموبايل من الكنبة") { showQrOverlay() }
-                row(list, "PIN جديد للموبايل", "التحكم: " + localIp() + ":" + Wire.CONTROL_PORT) {
-                    store.rotatePin()
-                    updatePin()
-                    showPin(15000)
+                row(list, "افصل الكل", "يقطع كل الأجهزة اللي بتتحكم دلوقتي") {
+                    val dropped = control?.disconnectAll() ?: 0
+                    closePanel()
+                    showStatus("اتفصل " + dropped + " جهاز. لو عايز ترجعهم: اسمح للكل تاني", false)
+                }
+                if ((control?.blockedCount() ?: 0) > 0) {
+                    row(list, "اسمح للكل تاني", (control?.blockedCount() ?: 0).toString() + " جهاز ممنوع") {
+                        control?.allowAll()
+                        closePanel()
+                        showStatus("سمحت للكل تاني", false)
+                    }
+                }
+                row(list, "التحكم من الشبكة", "http://" + localIp() + ":" + Wire.CONTROL_PORT) {
+                    showControlInfo()
                     closePanel()
                 }
                 val note = TextView(this)
@@ -848,7 +858,7 @@ class MainActivity : Activity() {
     private val diagTick = object : Runnable {
         override fun run() {
             if (isFinishing || isDestroyed) return
-            diagView.text = Diagnostics.line(Wire.CONTROL_PORT)
+            diagView.text = Diagnostics.line(Wire.CONTROL_PORT, control?.activeClients() ?: emptyList())
             main.postDelayed(this, 1000)
         }
     }
@@ -862,7 +872,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun controlPayload(): String = Qr.payload(localIp(), Wire.CONTROL_PORT, store.pin())
+    private fun controlPayload(): String = Qr.payload(localIp(), Wire.CONTROL_PORT)
 
     private fun showQrOverlay() {
         closePanel()
@@ -889,14 +899,14 @@ class MainActivity : Activity() {
         column.addView(qr, LinearLayout.LayoutParams(dp(430), dp(430)))
 
         val pin = TextView(this)
-        pin.text = "PIN " + store.pin() + "   ·   " + localIp() + ":" + Wire.CONTROL_PORT
+        pin.text = localIp() + ":" + Wire.CONTROL_PORT
         pin.setTextColor(0xFF4DA3FF.toInt())
         pin.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
         pin.setPadding(0, dp(16), 0, 0)
         column.addView(pin)
 
         val hint = TextView(this)
-        hint.text = "أو اكتب العنوان والـ PIN في تطبيق الموبايل — اضغط رجوع للإغلاق"
+        hint.text = "أو اكتب العنوان في تطبيق الموبايل — مفيش PIN، أي جهاز على نفس الواي فاي يقدر يتحكم. رجوع للإغلاق"
         hint.setTextColor(0xFF8A93A3.toInt())
         hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
         hint.setPadding(0, dp(10), 0, 0)
@@ -917,9 +927,8 @@ class MainActivity : Activity() {
     }
 
     private fun controlPage(): String {
-        val pin = store.pin()
         val host = localIp()
-        val uri = Qr.dataUri(Qr.payload(host, Wire.CONTROL_PORT, pin), 480)
+        val uri = Qr.dataUri(Qr.payload(host, Wire.CONTROL_PORT), 480)
         val builder = StringBuilder()
         builder.append("<!doctype html><html dir=\"rtl\" lang=\"ar\"><head><meta charset=\"utf-8\">")
         builder.append("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Mas Browser</title>")
@@ -931,16 +940,16 @@ class MainActivity : Activity() {
         builder.append(".api{margin-top:18px;background:#151c26;border:1px solid #1f2a38;border-radius:12px;padding:14px 16px;color:#b9c4d4;font-size:13px;line-height:1.9;word-break:break-all}</style></head><body>")
         builder.append("<h2>Mas Browser</h2>")
         builder.append("<img src=\"" + uri + "\" alt=\"QR\">")
-        builder.append("<div class=\"pin\">PIN " + pin + "</div>")
+        builder.append("<div class=\"pin\">" + host + ":" + Wire.CONTROL_PORT + "</div>")
         builder.append("<div class=\"url\">" + host + ":" + Wire.CONTROL_PORT + "</div>")
-        builder.append("<div class=\"note\">افتح تطبيق Mas Browser على الموبايل واضغط «امسح QR»، أو اكتب الـ IP والـ PIN يدويًا.</div>")
+        builder.append("<div class=\"note\">افتح تطبيق Mas Browser على الموبايل واضغط «امسح QR»، أو اكتب الـ IP والبورت يدويًا.<br><b>مفيش PIN:</b> أي جهاز على نفس الواي فاي يقدر يتحكم بالمتصفح.</div>")
         builder.append("<div class=\"api\"><b>تقدر تتحكم من أي متصفح:</b><br>")
-        builder.append("/status?pin=" + pin + "<br>")
-        builder.append("/key/up?pin=" + pin + " &nbsp; (up, down, left, right, enter, back, home, refresh, menu, pointer, del)<br>")
-        builder.append("/text?pin=" + pin + "&amp;v=كلام<br>")
-        builder.append("/url?pin=" + pin + "&amp;v=https://example.com<br>")
-        builder.append("/fav?pin=" + pin + "<br>")
-        builder.append("كل طلب فيه الـ PIN، مفيش جلسة، فلو الاتصال اتقطع مش مشكلة.</div>")
+        builder.append("/status<br>")
+        builder.append("/key/up &nbsp; (up, down, left, right, enter, back, home, refresh, menu, pointer, del)<br>")
+        builder.append("/text?v=كلام<br>")
+        builder.append("/url?v=https://example.com<br>")
+        builder.append("/fav<br>")
+        builder.append("كله GET، مفيش جلسة ومفيش PIN، فلو الاتصال اتقطع مش مشكلة.</div>")
         builder.append("</body></html>")
         return builder.toString()
     }
@@ -1197,7 +1206,7 @@ class MainActivity : Activity() {
 
     private fun startControl() {
         control?.stop()
-        val server = ControlServer(Wire.CONTROL_PORT, { store.pin() }, controlHandler)
+        val server = ControlServer(Wire.CONTROL_PORT, controlHandler)
         server.start()
         control = server
         Discovery.register(this, Wire.CONTROL_PORT)
@@ -1291,7 +1300,6 @@ class MainActivity : Activity() {
         json.put("canBack", web.canGoBack())
         json.put("pointer", pointerMode)
         json.put("loading", progress < 100)
-        json.put("pin", store.pin())
         json.put("focus", focusState())
         return json
     }
@@ -1343,15 +1351,19 @@ class MainActivity : Activity() {
 
     // region small helpers
 
-    private fun updatePin() {
-        pinView.text = "تحكم الموبايل: " + localIp() + ":" + Wire.CONTROL_PORT + "   PIN " + store.pin()
+    private fun updateControlInfo() {
+        pinView.text = "تحكم الموبايل: http://" + localIp() + ":" + Wire.CONTROL_PORT +
+            "\nأي جهاز على نفس الواي فاي يقدر يتحكم بالمتصفح — مفيش PIN"
     }
 
-    private fun showPin(millis: Long) {
-        updatePin()
+    private fun showControlInfo() {
+        updateControlInfo()
         pinView.visibility = View.VISIBLE
-        if (millis > 0) main.postDelayed({ pinView.visibility = View.GONE }, millis)
+        main.removeCallbacks(hideControlInfo)
+        main.postDelayed(hideControlInfo, 15000)
     }
+
+    private val hideControlInfo = Runnable { pinView.visibility = View.GONE }
 
     private fun showStatus(text: String, sticky: Boolean) {
         if (isFinishing || isDestroyed) return

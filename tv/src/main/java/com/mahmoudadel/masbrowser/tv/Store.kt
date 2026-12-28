@@ -1,48 +1,15 @@
 package com.mahmoudadel.masbrowser.tv
 
-import java.util.Locale
 
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
-import java.security.SecureRandom
 
-/** Everything the browser remembers: PIN, user agent, visits, favourites, quick links. */
+/** Everything the browser remembers: user agent, visits, favourites, quick links. */
 class Store(context: Context) {
     private val prefs = context.getSharedPreferences("masbrowser", Context.MODE_PRIVATE)
 
     data class Site(val url: String, val title: String, val visits: Int, val last: Long)
-
-    @Volatile
-    private var cachedPin: String? = null
-
-    /**
-     * The single source of truth: the screen, the QR payload, the page at / and every
-     * control check read this one value. It is loaded once, normalised once, and only
-     * [rotatePin] can change it.
-     */
-    @Synchronized
-    fun pin(): String {
-        val cached = cachedPin
-        if (cached != null) return cached
-        val stored = prefs.getString("pin", null)
-        val normalised = if (stored == null) "" else Digits.latin(stored).trim().uppercase(Locale.US)
-        val value = if (normalised.length == 4) normalised else newPin()
-        if (stored != value) prefs.edit().putString("pin", value).apply()
-        cachedPin = value
-        return value
-    }
-
-    @Synchronized
-    fun rotatePin(): String {
-        val value = newPin()
-        prefs.edit().putString("pin", value).apply()
-        cachedPin = value
-        return value
-    }
-
-    /** Latin digits only, so the printed PIN and the typed PIN can never disagree on shape. */
-    private fun newPin(): String = String.format(Locale.US, "%04d", SecureRandom().nextInt(10000))
 
     var desktopUa: Boolean
         get() = prefs.getBoolean("desktop_ua", true)

@@ -1,6 +1,7 @@
 package com.mahmoudadel.masbrowser.tv
 
 import android.util.Log
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -8,26 +9,28 @@ import java.io.OutputStream
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
+import java.util.Collections
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
- * The phone (or any browser) drives the TV over plain HTTP on one port. Stateless on
- * purpose: every request carries the PIN in the query string, there is no session and no
- * persistent connection, so a dropped socket is never a failure.
+ * The phone (or any browser on the LAN) drives the TV over plain HTTP on one port. There is
+ * no PIN, no token and no session: every request is a GET that carries what it needs, so a
+ * dropped socket is never a failure. That also means anyone on the same Wi-Fi can control
+ * the browser, which the app says plainly on screen.
  *
- *   GET /status?pin=..                  JSON: url, title, focus, pin, version
- *   GET /key/<up|down|left|right|enter|back|home|refresh|menu|pointer|del>?pin=..
- *   GET /text?pin=..&v=<url encoded>    types into whatever the page has focused
- *   GET /url?pin=..&v=<url encoded>     opens a page
- *   GET /fav?pin=..                     favourites as JSON
- *   GET /fav/save?pin=..&old=..&t=..&u=..
- *   GET /fav/delete?pin=..&u=..
- *   GET /fav/move?pin=..&u=..&d=-1|1
- *   GET /                               the pairing page with the PIN and the QR
+ *   GET /status                    JSON: url, title, focus, clients, version
+ *   GET /key/<up|down|left|right|enter|back|home|refresh|menu|pointer|del>
+ *   GET /text?v=<url encoded>      types into whatever the page has focused
+ *   GET /url?v=<url encoded>       opens a page
+ *   GET /fav                       favourites as JSON
+ *   GET /fav/save?old=..&t=..&u=..
+ *   GET /fav/delete?u=..
+ *   GET /fav/move?u=..&d=-1|1
+ *   GET /                          the pairing page with the QR and the endpoint list
  */
 class ControlServer(
     private val port: Int,
-    private val pin: () -> String,
     private val handler: Handler
 ) {
     interface Handler {
@@ -41,6 +44,9 @@ class ControlServer(
         fun removeFavorite(url: String)
         fun moveFavorite(url: String, delta: Int)
     }
+
+    private val clients = ConcurrentHashMap<String, Long>()
+    private val blocked: MutableSet<String> = Collections.synchronizedSet(HashSet<String>())
 
     @Volatile
     private var running = false
@@ -82,6 +88,26 @@ class ControlServer(
         Diagnostics.serverState = "مقفول"
     }
 
+    /** Forgets every caller and refuses them until [allowAll]. Returns how many were dropped. */
+    fun disconnectAll(): Int {
+        val count = clients.size
+        blocked.addAll(clients.keys)
+        clients.clear()
+        return count
+    }
+
+    fun allowAll() {
+        blocked.clear()
+    }
+
+    fun blockedCount(): Int = blocked.size
+
+    fun activeClients(): List<Pair<String, Long>> {
+        val now = System.currentTimeMillis()
+        clients.entries.removeAll { now - it.value > STALE_MS }
+        return clients.entries.map { it.key to ((now - it.value) / 1000L) }
+    }
+
     private fun serve(socket: Socket) {
         var path = ""
         var code = 200
@@ -99,25 +125,17 @@ class ControlServer(
             val method = parts[0].uppercase(Locale.US)
             val target = parts[1]
             var length = 0
-            var headerPin = ""
             while (true) {
                 val line = input.readLine() ?: break
                 if (line.isEmpty()) break
                 val colon = line.indexOf(':')
                 if (colon <= 0) continue
                 val name = line.substring(0, colon).trim().lowercase(Locale.US)
-                val value = line.substring(colon + 1).trim()
-                when (name) {
-                    "content-length" -> length = value.toIntOrNull() ?: 0
-                    "x-pin" -> headerPin = value
-                }
+                if (name == "content-length") length = line.substring(colon + 1).trim().toIntOrNull() ?: 0
             }
             val body = readBody(input, length)
             path = target.substringBefore('?')
             val params = parseQuery(target.substringAfter('?', ""))
-
-            val givenPin = params["pin"] ?: headerPin
-            val expectedPin = pin()
 
             if (method == "GET" && (path == "/" || path == "/index.html" || path == "/qr")) {
                 sendRaw(socket, 200, "text/html; charset=utf-8", handler.page())
@@ -128,81 +146,89 @@ class ControlServer(
                 val response = JSONObject()
                 response.put("app", "Mas Browser")
                 response.put("version", Wire.APP_VERSION)
-                response.put("pinRequired", true)
                 send(socket, 200, response.toString())
                 Diagnostics.record(path, 200, from)
                 return
             }
+            if (blocked.contains(from)) {
+                send(socket, 403, JSONObject().put("error", "blocked").toString())
+                Diagnostics.record(path, 403, from)
+                return
+            }
+            clients[from] = System.currentTimeMillis()
 
             val response: JSONObject
-            if (!samePin(givenPin, expectedPin)) {
-                code = 401
-                // The page at / already shows this PIN to anyone on the LAN, so naming it
-                // here costs nothing and makes a rejected call diagnosable in one screenshot.
-                response = JSONObject().put("error", "pin").put("expected", expectedPin)
-            } else {
-                when {
-                    path == "/status" || path == "/state" -> response = handler.state()
-                    path.startsWith("/key/") -> {
-                        val name = path.removePrefix("/key/")
-                        if (name.isEmpty()) {
-                            code = 400
-                            response = JSONObject().put("error", "key")
-                        } else {
-                            handler.key(name)
-                            response = JSONObject().put("ok", true).put("key", name)
-                        }
+            when {
+                path == "/status" || path == "/state" -> {
+                    val json = handler.state()
+                    val list = JSONArray()
+                    for (client in activeClients()) {
+                        val entry = JSONObject()
+                        entry.put("ip", client.first)
+                        entry.put("ago", client.second)
+                        list.put(entry)
                     }
-                    path == "/text" -> {
-                        handler.text(params["v"] ?: "")
-                        response = JSONObject().put("ok", true)
-                    }
-                    path == "/url" -> {
-                        val url = params["v"] ?: ""
-                        if (url.isEmpty()) {
-                            code = 400
-                            response = JSONObject().put("error", "v")
-                        } else {
-                            handler.open(url)
-                            response = JSONObject().put("ok", true)
-                        }
-                    }
-                    path == "/fav" -> response = handler.favorites()
-                    path == "/fav/save" -> {
-                        val url = params["u"] ?: ""
-                        if (url.isEmpty()) {
-                            code = 400
-                            response = JSONObject().put("error", "u")
-                        } else {
-                            handler.saveFavorite(params["old"] ?: "", params["t"] ?: "", url)
-                            response = JSONObject().put("ok", true)
-                        }
-                    }
-                    path == "/fav/delete" -> {
-                        handler.removeFavorite(params["u"] ?: "")
-                        response = JSONObject().put("ok", true)
-                    }
-                    path == "/fav/move" -> {
-                        handler.moveFavorite(params["u"] ?: "", (params["d"] ?: "0").toIntOrNull() ?: 0)
-                        response = JSONObject().put("ok", true)
-                    }
-                    method == "POST" && path == "/key" -> {
-                        val name = jsonOf(body).optString("k", "")
+                    json.put("clients", list)
+                    response = json
+                }
+                path.startsWith("/key/") -> {
+                    val name = path.removePrefix("/key/").lowercase(Locale.US)
+                    if (name.isEmpty()) {
+                        code = 400
+                        response = JSONObject().put("error", "key")
+                    } else {
                         handler.key(name)
+                        response = JSONObject().put("ok", true).put("key", name)
+                    }
+                }
+                path == "/text" -> {
+                    handler.text(params["v"] ?: "")
+                    response = JSONObject().put("ok", true)
+                }
+                path == "/url" -> {
+                    val url = params["v"] ?: ""
+                    if (url.isEmpty()) {
+                        code = 400
+                        response = JSONObject().put("error", "v")
+                    } else {
+                        handler.open(url)
                         response = JSONObject().put("ok", true)
                     }
-                    method == "POST" && path == "/text" -> {
-                        handler.text(jsonOf(body).optString("t", ""))
+                }
+                path == "/fav" -> response = handler.favorites()
+                path == "/fav/save" -> {
+                    val url = params["u"] ?: ""
+                    if (url.isEmpty()) {
+                        code = 400
+                        response = JSONObject().put("error", "u")
+                    } else {
+                        handler.saveFavorite(params["old"] ?: "", params["t"] ?: "", url)
                         response = JSONObject().put("ok", true)
                     }
-                    method == "POST" && path == "/url" -> {
-                        handler.open(jsonOf(body).optString("u", ""))
-                        response = JSONObject().put("ok", true)
-                    }
-                    else -> {
-                        code = 404
-                        response = JSONObject().put("error", "not found")
-                    }
+                }
+                path == "/fav/delete" -> {
+                    handler.removeFavorite(params["u"] ?: "")
+                    response = JSONObject().put("ok", true)
+                }
+                path == "/fav/move" -> {
+                    handler.moveFavorite(params["u"] ?: "", (params["d"] ?: "0").toIntOrNull() ?: 0)
+                    response = JSONObject().put("ok", true)
+                }
+                method == "POST" && path == "/key" -> {
+                    handler.key(jsonOf(body).optString("k", "").lowercase(Locale.US))
+                    response = JSONObject().put("ok", true)
+                }
+                method == "POST" && path == "/text" -> {
+                    handler.text(jsonOf(body).optString("t", ""))
+                    response = JSONObject().put("ok", true)
+                }
+                method == "POST" && path == "/url" -> {
+                    handler.open(jsonOf(body).optString("u", ""))
+                    response = JSONObject().put("ok", true)
+                }
+                else -> {
+                    code = 404
+                    response = JSONObject().put("error", "not found")
                 }
             }
             send(socket, code, response.toString())
@@ -214,10 +240,6 @@ class ControlServer(
             try { socket.close() } catch (t: Throwable) {}
         }
     }
-
-    /** Trimmed, digit shapes folded, case-insensitive: the comparison can never fail on shape. */
-    private fun samePin(given: String, expected: String): Boolean =
-        Digits.latin(given).trim().uppercase(Locale.US) == Digits.latin(expected).trim().uppercase(Locale.US)
 
     private fun parseQuery(query: String): Map<String, String> {
         if (query.isEmpty()) return emptyMap()
@@ -265,7 +287,7 @@ class ControlServer(
             "Content-Type: " + contentType + "\r\n" +
             "Content-Length: " + bytes.size + "\r\n" +
             "Access-Control-Allow-Origin: *\r\n" +
-            "Access-Control-Allow-Headers: X-Pin, Content-Type\r\n" +
+            "Access-Control-Allow-Headers: Content-Type\r\n" +
             "Connection: close\r\n\r\n"
         val out: OutputStream = socket.getOutputStream()
         out.write(head.toByteArray(Charsets.UTF_8))
@@ -275,5 +297,6 @@ class ControlServer(
 
     private companion object {
         const val TAG = "MasBrowserTv/Ctl"
+        const val STALE_MS = 60_000L
     }
 }

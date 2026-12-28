@@ -29,7 +29,6 @@ class MainActivity : Activity() {
     private lateinit var prefs: SharedPreferences
     private lateinit var ipField: EditText
     private lateinit var portField: EditText
-    private lateinit var pinField: EditText
     private lateinit var statusView: TextView
     private lateinit var textField: EditText
     private lateinit var urlField: EditText
@@ -38,7 +37,6 @@ class MainActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private var remote: Remote? = null
     private var sending = false
-    private var sentPin = ""
     private val scanRequest = 21
 
     private val sendText = Runnable {
@@ -96,11 +94,9 @@ class MainActivity : Activity() {
         val connectRow = LinearLayout(this)
         connectRow.orientation = LinearLayout.HORIZONTAL
         ipField = field("IP التلفزيون", 0)
-        portField = field("البورت", dp(78))
-        pinField = field("PIN", dp(84))
+        portField = field("البورت", dp(96))
         connectRow.addView(ipField, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        connectRow.addView(portField, LinearLayout.LayoutParams(dp(78), ViewGroup.LayoutParams.WRAP_CONTENT))
-        connectRow.addView(pinField, LinearLayout.LayoutParams(dp(84), ViewGroup.LayoutParams.WRAP_CONTENT))
+        connectRow.addView(portField, LinearLayout.LayoutParams(dp(96), ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(connectRow)
 
         val actions = LinearLayout(this)
@@ -250,32 +246,28 @@ class MainActivity : Activity() {
     private fun restore() {
         ipField.setText(prefs.getString("ip", ""))
         portField.setText(prefs.getString("port", Wire.CONTROL_PORT.toString()))
-        pinField.setText(prefs.getString("pin", ""))
     }
 
     private fun connect(silent: Boolean) {
         val ip = Digits.latin(ipField.text.toString().trim())
         val port = Digits.digitsOnly(portField.text.toString()).toIntOrNull() ?: Wire.CONTROL_PORT
-        val pin = Digits.digitsOnly(pinField.text.toString())
         // Write the Latin form back so what he sees is what the TV sees.
         if (ipField.text.toString() != ip) ipField.setText(ip)
         if (portField.text.toString() != port.toString()) portField.setText(port.toString())
-        if (pinField.text.toString() != pin) pinField.setText(pin)
         if (ip.isEmpty()) {
             if (!silent) status("اكتب IP التلفزيون أو اضغط بحث في الشبكة")
             return
         }
-        val target = Remote(ip, port, pin)
+        val target = Remote(ip, port)
         remote = target
-        sentPin = pin
-        prefs.edit().putString("ip", ip).putString("port", port.toString()).putString("pin", pin).apply()
+        prefs.edit().putString("ip", ip).putString("port", port.toString()).apply()
         worker.execute {
             val state = target.control("/status")
             main.post {
                 if (state == null) {
                     status("مش لاقي التلفزيون على " + ip + ":" + port)
-                } else if (state.optString("error") == "pin") {
-                    status("الـ PIN مرفوض. اللي اتبعت: «" + sentPin + "» · اللي التلفزيون بيقبله: «" + state.optString("expected") + "»")
+                } else if (state.optString("error") == "blocked") {
+                    status("التلفزيون فصل التحكم. من القائمة على التلفزيون: «اسمح للكل تاني»")
                 } else {
                     status("متصل · v" + state.optString("version") + " · " + (state.optString("title").ifBlank { state.optString("url") }))
                 }
@@ -297,14 +289,13 @@ class MainActivity : Activity() {
     }
 
     private fun applyPayload(payload: String) {
-        val match = Regex("^(?:masbrowser|http)://([^:/\\s]+):(\\d+)/pin/(\\d+)").find(Digits.latin(payload.trim()))
+        val match = Regex("^(?:masbrowser|http)://([^:/\\s]+):(\\d+)").find(Digits.latin(payload.trim()))
         if (match == null) {
             status("الـ QR ده مش بتاع Mas Browser")
             return
         }
         ipField.setText(match.groupValues[1])
         portField.setText(match.groupValues[2])
-        pinField.setText(match.groupValues[3])
         status("اتقري الـ QR — بجرب الاتصال…")
         connect(false)
     }
@@ -519,8 +510,8 @@ class MainActivity : Activity() {
     private fun noteResult(result: JSONObject?, what: String) {
         if (result == null) {
             status(what + " مش واصل — التلفزيون مقفول أو الشبكة اتقطعت")
-        } else if (result.optString("error") == "pin") {
-            status("الـ PIN مرفوض. اللي اتبعت: «" + sentPin + "» · اللي التلفزيون بيقبله: «" + result.optString("expected") + "»")
+        } else if (result.optString("error") == "blocked") {
+            status("التلفزيون فصل التحكم. من القائمة على التلفزيون: «اسمح للكل تاني»")
         }
     }
 

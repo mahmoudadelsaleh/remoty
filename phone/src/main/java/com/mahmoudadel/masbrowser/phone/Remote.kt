@@ -8,16 +8,13 @@ import java.net.URL
 import java.net.URLEncoder
 
 /**
- * The TV's plain HTTP control API. Every call is a GET with the PIN in the query string,
- * exactly as documented on http://ip:47820/, so there is no session and no handshake to
- * keep alive: a dropped connection is simply a failed call that can be retried.
+ * The TV's plain HTTP control API. Every call is a GET, exactly as documented on
+ * http://ip:47820/: no PIN, no token, no session and no handshake to keep alive, so a
+ * dropped connection is simply a failed call that can be retried.
  */
-class Remote(val host: String, val port: Int, val pin: String) {
+class Remote(val host: String, val port: Int) {
 
-    fun control(path: String): JSONObject? {
-        val separator = if (path.contains('?')) "&" else "?"
-        return get(path + separator + "pin=" + encode(pin))
-    }
+    fun control(path: String): JSONObject? = get(path)
 
     fun get(path: String): JSONObject? {
         val connection = try {
@@ -29,7 +26,6 @@ class Remote(val host: String, val port: Int, val pin: String) {
             connection.requestMethod = "GET"
             connection.connectTimeout = 3000
             connection.readTimeout = 4000
-            connection.setRequestProperty("X-Pin", pin)
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val text = if (stream == null) "" else BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).readText()
