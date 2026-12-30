@@ -82,10 +82,24 @@ class MainActivity : Activity() {
         root.addView(homeView, frame(Gravity.NO_GRAVITY))
 
         topBar = buildTopBar()
-        root.addView(topBar, frame(Gravity.TOP))
+        root.addView(
+            topBar,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP
+            )
+        )
 
         bottomBar = buildBottomBar()
-        root.addView(bottomBar, frame(Gravity.BOTTOM))
+        root.addView(
+            bottomBar,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM
+            )
+        )
 
         mediaPill = Ui.pill(this, "▶ شغل في المشغل", 12f, Ui.ACCENT_DEEP, Color.WHITE, Ui.ACCENT) {
             val tab = activeTab() ?: return@pill

@@ -98,7 +98,7 @@ fun MainActivity.menuTile(glyph: String, label: String, onTap: () -> Unit): Line
 
 fun MainActivity.showMenu() {
     openSheet("القائمة") { content ->
-        val actions = listOf(
+        val actions: List<Triple<String, String, () -> Unit>> = listOf(
             Triple("＋", "تبويب جديد") { closeOverlay(); openTab(null, false) },
             Triple("🕶", "نافذة خفية") { closeOverlay(); openTab(null, true) },
             Triple("★", "المفضلة") { showBookmarks() },
