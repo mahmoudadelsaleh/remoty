@@ -2,6 +2,7 @@ package com.mahmoudadel.masbrowser.mobile
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
@@ -105,6 +106,19 @@ class PlayerActivity : Activity() {
             Gravity.TOP
         )
         root.addView(bar, barParams)
+
+        val arrow = Ui.text(this, "⬇", 20f, Color.WHITE)
+        arrow.gravity = Gravity.CENTER
+        arrow.background = Ui.round(this, 0xCC141A24.toInt(), 999)
+        val arrowSize = Ui.dp(this, 46)
+        val arrowParams = FrameLayout.LayoutParams(arrowSize, arrowSize, Gravity.BOTTOM or Gravity.START)
+        arrowParams.leftMargin = Ui.dp(this, 16)
+        arrowParams.bottomMargin = Ui.dp(this, 96)
+        arrow.setOnClickListener {
+            Toast.makeText(this, "بينزل الفيديو…", Toast.LENGTH_SHORT).show()
+            downloadCurrent()
+        }
+        root.addView(arrow, arrowParams)
 
         setContentView(root)
 

@@ -229,6 +229,11 @@ object ExtEngine {
     list: function(title, items){
       MasNative.call(T, 'list', ID, JSON.stringify({title: String(title || ''), items: items || []}));
     },
+    recStart: function(id){ MasNative.call(T, 'recStart', ID, String(id)); },
+    recChunk: function(id, data){
+      MasNative.call(T, 'recChunk', ID, JSON.stringify({id: String(id), data: String(data)}));
+    },
+    recEnd: function(id){ MasNative.call(T, 'recEnd', ID, String(id)); },
     storage: {
       get: function(key, cb){
         var rid = nid('s');

@@ -699,6 +699,18 @@ class MainActivity : Activity() {
                         JSONObject.quote(arr.toString()) + ")"
                     bridge.web?.evaluateJavascript(js, null)
                 }
+                "recStart" -> Recorder.start(this, payload)
+                "recChunk" -> {
+                    val o = JSONObject(payload)
+                    Recorder.append(this, o.optString("id"), o.optString("data"))
+                }
+                "recEnd" -> {
+                    val name = Recorder.finish(this, payload)
+                    toast(
+                        if (name != null) "اتحفظ التسجيل في Download/MasBrowser/" + name
+                        else "التسجيل مش اتحفظ"
+                    )
+                }
                 "list" -> {
                     val o = JSONObject(payload)
                     val arr = o.optJSONArray("items") ?: org.json.JSONArray()

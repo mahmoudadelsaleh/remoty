@@ -184,12 +184,12 @@ object HlsDownloader {
         }
     }
 
-    private fun publish(context: Context, file: File, name: String): Boolean {
+    fun publish(context: Context, file: File, name: String): Boolean {
         return try {
             if (Build.VERSION.SDK_INT >= 29) {
                 val values = ContentValues().apply {
                     put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-                    put(MediaStore.MediaColumns.MIME_TYPE, "video/mp2t")
+                    put(MediaStore.MediaColumns.MIME_TYPE, if (name.endsWith(".webm")) "video/webm" else "video/mp2t")
                     put(
                         MediaStore.MediaColumns.RELATIVE_PATH,
                         Environment.DIRECTORY_DOWNLOADS + "/MasBrowser"
@@ -219,5 +219,37 @@ object HlsDownloader {
         } catch (e: Exception) {
             false
         }
+    }
+}
+
+/** Writes a recording the page made from its own player, chunk by chunk, then saves it. */
+object Recorder {
+
+    private val files = HashMap<String, File>()
+
+    fun start(context: Context, id: String) {
+        try {
+            val file = File(context.cacheDir, "rec-" + id + ".webm")
+            if (file.exists()) file.delete()
+            file.createNewFile()
+            synchronized(files) { files[id] = file }
+        } catch (ignored: Exception) {
+        }
+    }
+
+    fun append(context: Context, id: String, base64: String) {
+        val file = synchronized(files) { files[id] } ?: return
+        try {
+            val bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
+            FileOutputStream(file, true).use { it.write(bytes) }
+        } catch (ignored: Exception) {
+        }
+    }
+
+    fun finish(context: Context, id: String): String? {
+        val file = synchronized(files) { files.remove(id) } ?: return null
+        val name = "MasBrowser-Rec-" + System.currentTimeMillis() + ".webm"
+        val saved = HlsDownloader.publish(context, file, name)
+        return if (saved) name else null
     }
 }
