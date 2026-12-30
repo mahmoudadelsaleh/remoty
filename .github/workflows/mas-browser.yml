@@ -30,7 +30,7 @@ jobs:
       - name: Build the APKs
         run: |
           chmod +x gradlew
-          ./gradlew :tv:assembleDebug :phone:assembleDebug --no-daemon --stacktrace
+          ./gradlew :tv:assembleDebug :phone:assembleDebug :mobile:assembleDebug --no-daemon --stacktrace
 
       - name: Upload TV APK
         uses: actions/upload-artifact@v4
@@ -44,4 +44,11 @@ jobs:
         with:
           name: masbrowser-phone
           path: phone/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Upload mobile browser APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: masbrowser-mobile
+          path: mobile/build/outputs/apk/debug/*.apk
           if-no-files-found: error
