@@ -35,11 +35,13 @@ fun MainActivity.openSheet(title: String, tall: Boolean = true, build: (LinearLa
 
     val scroll = ScrollView(this)
     scroll.addView(content)
+    scroll.isFillViewport = true
     sheet.addView(
         scroll,
         LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
+            0,
+            1f
         )
     )
 
