@@ -426,8 +426,13 @@ class MainActivity : Activity() {
         updateNav()
     }
 
-    fun noteBlocked(tab: Tab) {
-        synchronized(this) { blockedCount++ }
+    val blockedHosts = LinkedHashMap<String, Int>()
+
+    fun noteBlocked(tab: Tab, host: String) {
+        synchronized(this) {
+            blockedCount++
+            if (host.isNotEmpty()) blockedHosts[host] = (blockedHosts[host] ?: 0) + 1
+        }
         val now = System.currentTimeMillis()
         if (now - lastShieldUpdate < 400) return
         lastShieldUpdate = now

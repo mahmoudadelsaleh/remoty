@@ -58,6 +58,31 @@ class Store(context: Context) {
         get() = p.getString("pinHash", "") ?: ""
         set(value) = p.edit().putString("pinHash", value).apply()
 
+    var allowSites: String
+        get() = p.getString("allowSites", "") ?: ""
+        set(value) = p.edit().putString("allowSites", value).apply()
+
+    fun isAllowed(host: String): Boolean {
+        if (host.isEmpty()) return false
+        for (entry in allowSites.split(",")) {
+            val site = entry.trim()
+            if (site.isEmpty()) continue
+            if (host == site || host.endsWith("." + site)) return true
+        }
+        return false
+    }
+
+    fun allowSite(host: String) {
+        if (host.isEmpty() || isAllowed(host)) return
+        val list = allowSites.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        allowSites = (list + host).joinToString(",")
+    }
+
+    fun disallowSite(host: String) {
+        val list = allowSites.split(",").map { it.trim() }.filter { it.isNotEmpty() && it != host }
+        allowSites = list.joinToString(",")
+    }
+
     var dialTitle: String
         get() = p.getString("dialTitle", "متصفح ماس") ?: "متصفح ماس"
         set(value) = p.edit().putString("dialTitle", value).apply()

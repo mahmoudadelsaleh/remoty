@@ -102,7 +102,7 @@ fun MainActivity.showMenu() {
     openSheet("القائمة") { content ->
         val actions: List<Triple<String, String, () -> Unit>> = listOf(
             Triple("＋", "تبويب جديد") { closeOverlay(); openTab(null, false) },
-            Triple("🕶", "نافذة خفية") { closeOverlay(); openTab(null, true) },
+            Triple("🕶", "نافذة خفية") { closeOverlay(); startActivity(Intent(this, IncognitoActivity::class.java)) },
             Triple("★", "المفضلة") { showBookmarks() },
             Triple("🕘", "السجل") { showHistory() },
             Triple("⤓", "التنزيلات") { showDownloads() },
@@ -127,6 +127,7 @@ fun MainActivity.showMenu() {
                 closeOverlay()
                 activeTab()?.let { closeTab(it) }
             },
+            Triple("🗄", "FTP") { closeOverlay(); FtpActivity.open(this, null) },
             Triple("⚙", "الإعدادات") { showSettings() }
         )
         var row: LinearLayout? = null
@@ -342,27 +343,79 @@ fun MainActivity.showWelcome() {
 
 fun MainActivity.showAdControl() {
     openSheet("التحكم في الإعلانات") { content ->
-        content.addView(sheetLine("اتمنع " + blockedCount + " طلب إعلان من آخر مرة فتحت المتصفح.", 13f, Ui.TEXT))
+        content.addView(
+            sheetLine(
+                "اتمنع " + blockedCount + " طلب من " + blockedHosts.size + " مصدر من آخر مرة فتحت المتصفح.",
+                13f,
+                Ui.TEXT
+            )
+        )
         content.addView(Ui.gap(this, 8))
-        content.addView(sheetLine("الحجب بيشتغل على الطلبات نفسها قبل ما تنزل، وفيه كمان تنضيف للصفحة يخفي المساحات الفاضية.", 12f))
-        content.addView(Ui.gap(this, 12))
-        val toggleRow = Ui.row(this)
-        toggleRow.addView(Ui.medium(Ui.text(this, "حجب الإعلانات", 13.5f, Ui.TEXT)), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val toggle = Switch(this)
-        toggle.isChecked = store.adBlock
-        toggle.setOnCheckedChangeListener { _, checked ->
+        content.addView(switchRow("حجب الإعلانات", store.adBlock) { checked ->
             store.adBlock = checked
             toast(if (checked) "الحجب شغال" else "الحجب اتوقف")
             reload()
-        }
-        toggleRow.addView(toggle)
-        content.addView(toggleRow)
+        })
         content.addView(Ui.gap(this, 10))
+
+        if (blockedHosts.isNotEmpty()) {
+            content.addView(Ui.medium(Ui.text(this, "أكتر المصادر اللي اتمنعت", 14f, Ui.TEXT)))
+            content.addView(Ui.gap(this, 6))
+            val entries = blockedHosts.entries.sortedByDescending { it.value }.take(12)
+            for (entry in entries) {
+                val row = Ui.row(this)
+                row.setPadding(Ui.dp(this, 12), Ui.dp(this, 9), Ui.dp(this, 12), Ui.dp(this, 9))
+                Ui.tappable(row, this, Ui.SURFACE, 12)
+                val name = Ui.text(this, entry.key, 11.5f, Ui.TEXT)
+                name.maxLines = 1
+                row.addView(name, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                row.addView(Ui.text(this, entry.value.toString() + "×", 11f, Ui.TEXT_DIM))
+                row.addView(Ui.gap(this, 8))
+                row.addView(Ui.pill(this, "اسمح", 11f, Ui.SURFACE_HIGH, Ui.AMBER) {
+                    store.allowSite(entry.key)
+                    toast("الموقع ده مسموح دلوقتي")
+                    showAdControl()
+                })
+                content.addView(row)
+                content.addView(Ui.gap(this, 6))
+            }
+        }
+
+        val allowed = store.allowSites.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        if (allowed.isNotEmpty()) {
+            content.addView(Ui.gap(this, 12))
+            content.addView(Ui.medium(Ui.text(this, "مواقع مسموحة", 14f, Ui.TEXT)))
+            content.addView(Ui.gap(this, 6))
+            for (site in allowed) {
+                val row = Ui.row(this)
+                row.setPadding(Ui.dp(this, 12), Ui.dp(this, 9), Ui.dp(this, 12), Ui.dp(this, 9))
+                Ui.tappable(row, this, Ui.SURFACE, 12)
+                val name = Ui.text(this, site, 11.5f, Ui.TEXT)
+                name.maxLines = 1
+                row.addView(name, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                row.addView(Ui.pill(this, "ارجع للحجب", 11f, Ui.SURFACE_HIGH, Ui.TEXT) {
+                    store.disallowSite(site)
+                    showAdControl()
+                })
+                content.addView(row)
+                content.addView(Ui.gap(this, 6))
+            }
+        }
+
+        content.addView(Ui.gap(this, 12))
         content.addView(sheetButton("صفر العداد") {
             blockedCount = 0
+            blockedHosts.clear()
             shield.text = "🛡 0"
             showAdControl()
         })
+        content.addView(Ui.gap(this, 10))
+        content.addView(
+            sheetLine(
+                "الحجب على مستوى الطلب: بيمنع سيرفرات الإعلان والتتبع قبل ما تنزل، بيخفي المساحات الفاضية، وبيقفل النوافذ اللي بتفتح لوحدها. لو موقع محتاجه، اسمحه من هنا وهو هيرجع يشتغل عادي.",
+                11.5f
+            )
+        )
     }
 }
 

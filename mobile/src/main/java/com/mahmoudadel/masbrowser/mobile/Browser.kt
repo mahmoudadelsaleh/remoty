@@ -100,8 +100,9 @@ fun MainActivity.buildTab(url: String?, incognito: Boolean): Tab {
             request: WebResourceRequest?
         ): WebResourceResponse? {
             val u = request?.url?.toString() ?: return null
-            if (store.adBlock && AdBlock.blocked(u)) {
-                noteBlocked(tab)
+            val host = hostOf(u)
+            if (store.adBlock && AdBlock.blocked(u, store.isAllowed(hostOf(tab.url))) ) {
+                noteBlocked(tab, host)
                 return WebResourceResponse(
                     "text/plain",
                     "utf-8",
@@ -241,6 +242,10 @@ private fun MainActivity.handleUrl(tab: Tab, u: String): Boolean {
             return true
         }
         return false
+    }
+    if (lower.startsWith("ftp://")) {
+        FtpActivity.open(this, u)
+        return true
     }
     if (lower.startsWith("intent:")) {
         try {
