@@ -66,6 +66,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Store(this)
+        Builtins.installIfMissing(store)
         Ui.applyTheme(store.night)
         window.statusBarColor = Ui.BG
         window.navigationBarColor = Ui.BG
@@ -435,6 +436,12 @@ class MainActivity : Activity() {
     }
 
     fun onMediaFound(tab: Tab, url: String) {
+        synchronized(tab.mediaList) {
+            if (!tab.mediaList.contains(url)) {
+                tab.mediaList.add(url)
+                while (tab.mediaList.size > 40) tab.mediaList.removeAt(0)
+            }
+        }
         if (url == tab.mediaUrl) return
         tab.mediaUrl = url
         if (tab === activeTab()) runOnUiThread { mediaPill.visibility = View.VISIBLE }
@@ -682,6 +689,34 @@ class MainActivity : Activity() {
                     )
                 }
                 "fetch" -> runFetch(bridge, payload)
+                "media" -> {
+                    val o = JSONObject(payload)
+                    val tab = tabs.firstOrNull { it.bridge === bridge }
+                    val arr = org.json.JSONArray()
+                    val list = tab?.mediaList ?: ArrayList()
+                    synchronized(list) { for (u in list) arr.put(u) }
+                    val js = "window.__masMedia(" + JSONObject.quote(o.optString("rid")) + "," +
+                        JSONObject.quote(arr.toString()) + ")"
+                    bridge.web?.evaluateJavascript(js, null)
+                }
+                "list" -> {
+                    val o = JSONObject(payload)
+                    val arr = o.optJSONArray("items") ?: org.json.JSONArray()
+                    val items = ArrayList<Triple<String, String, String>>()
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optJSONObject(i) ?: continue
+                        val link = item.optString("url", "")
+                        if (link.isEmpty()) continue
+                        items.add(
+                            Triple(
+                                item.optString("title", "فيديو"),
+                                item.optString("subtitle", ""),
+                                link
+                            )
+                        )
+                    }
+                    showMediaList(o.optString("title", "الفيديو اللي في الصفحة"), items)
+                }
                 "storeGet" -> {
                     val o = JSONObject(payload)
                     val value = store.extensionStore(extId, o.optString("key"))

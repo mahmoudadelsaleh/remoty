@@ -395,3 +395,52 @@ fun MainActivity.showFind() {
         content.addView(row)
     }
 }
+
+/** What the video extension found, one row per link, each with its own download. */
+fun MainActivity.showMediaList(title: String, items: List<Triple<String, String, String>>) {
+    openSheet(title) { content ->
+        if (items.isEmpty()) {
+            content.addView(
+                sheetLine(
+                    "مفيش رابط فيديو واضح في الصفحة دي. بعض الصفحات بتبني الفيديو جوه نفسها من غير رابط ملف، دي الحالة الوحيدة اللي مفيش فيها حاجة تتحمل.",
+                    12f
+                )
+            )
+        }
+        for (item in items) {
+            val card = Ui.row(this)
+            card.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10))
+            Ui.tappable(card, this, Ui.SURFACE, 14)
+
+            val text = Ui.col(this)
+            val head = Ui.medium(Ui.text(this, item.first, 13f, Ui.TEXT))
+            head.maxLines = 1
+            text.addView(head)
+            val sub = Ui.text(this, item.second.ifBlank { item.third }, 11f, Ui.TEXT_DIM)
+            sub.maxLines = 1
+            text.addView(sub)
+            card.addView(text, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+            card.addView(
+                Ui.pill(this, "تحميل", 12f, Ui.ACCENT_DEEP, 0xFFFFFFFF.toInt(), Ui.ACCENT) {
+                    val referer = activeTab()?.url
+                    closeOverlay()
+                    Downloader.enqueue(this, item.third, null, null, null, referer)
+                }
+            )
+            card.setOnLongClickListener {
+                copyToClipboard(item.third)
+                true
+            }
+            content.addView(card)
+            content.addView(Ui.gap(this, 8))
+        }
+        content.addView(Ui.gap(this, 8))
+        content.addView(
+            sheetLine(
+                "الملفات بتنزل في Download/MasBrowser. البث m3u8 بينزل كملف واحد، والروابط المشفرة مش هتنزل.",
+                11.5f
+            )
+        )
+    }
+}

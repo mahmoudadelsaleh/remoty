@@ -177,6 +177,15 @@ object ExtEngine {
     delete waiting[rid];
     cb(value);
   };
+  var mediaPending = {};
+  window.__masMedia = window.__masMedia || function(rid, payload){
+    var cb = mediaPending[rid];
+    if (!cb) return;
+    delete mediaPending[rid];
+    var data = [];
+    try { data = JSON.parse(payload); } catch (err) { data = []; }
+    cb(data);
+  };
   function nid(p){ return p + Math.random().toString(36).slice(2) + Date.now().toString(36); }
   var Mas = {
     id: ID,
@@ -209,6 +218,16 @@ object ExtEngine {
           body: opts.body ? String(opts.body) : ''
         }));
       });
+    },
+    media: function(){
+      return new Promise(function(resolve){
+        var rid = nid('m');
+        mediaPending[rid] = resolve;
+        MasNative.call(T, 'media', ID, JSON.stringify({rid: rid}));
+      });
+    },
+    list: function(title, items){
+      MasNative.call(T, 'list', ID, JSON.stringify({title: String(title || ''), items: items || []}));
     },
     storage: {
       get: function(key, cb){

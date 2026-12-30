@@ -34,6 +34,7 @@ class Tab(
     var mediaUrl: String? = null
     var home: Boolean = true
     var token: String = ""
+    val mediaList = ArrayList<String>()
 }
 
 const val DESKTOP_UA =
