@@ -1,4 +1,4 @@
-package com.mahmoudadel.masbrowser.tv
+package com.mahmoudadel.mascast.tv
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -15,9 +15,8 @@ import android.util.Log
 
 /**
  * Keeps the receiving port open with nothing on screen. The TV can be on its home screen, in
- * another app, or the browser closed: what the phone sends still arrives. The only trace is one
- * quiet line in the notifications list, which is what Android requires of a service that runs
- * in the background; there is no window, no bubble and no icon on the picture.
+ * another app, or MasCast closed: what the phone sends still arrives. The only trace is one
+ * quiet line in the notifications list, which is what Android asks of a background service.
  */
 class CastService : Service() {
 
@@ -32,12 +31,14 @@ class CastService : Service() {
             startForeground(ID, notification)
         }
         server = CastServer(this, Wire.CAST_PORT, CastHub.handler(this)).also { it.start() }
+        Discovery.register(this, Wire.CAST_PORT)
         Log.i(TAG, "receiving in the background on " + Wire.CAST_PORT)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
     override fun onDestroy() {
+        Discovery.unregister()
         server?.stop()
         server = null
         super.onDestroy()
@@ -46,7 +47,7 @@ class CastService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
-        private const val TAG = "MasBrowserTv/CastSvc"
+        private const val TAG = "MasCastTv/Service"
         private const val ID = 4782
         private const val CHANNEL_QUIET = "cast_service"
         private const val CHANNEL_INCOMING = "cast_incoming"
@@ -61,7 +62,6 @@ class CastService : Service() {
             m.createNotificationChannel(NotificationChannel(id, name, importance))
         }
 
-        /** The one line Android wants for a background service: as quiet as it can be. */
         fun quiet(context: Context): Notification {
             channel(context, CHANNEL_QUIET, "استقبال من الموبايل", NotificationManager.IMPORTANCE_MIN)
             val builder = if (Build.VERSION.SDK_INT >= 26) {
@@ -70,14 +70,13 @@ class CastService : Service() {
                 Notification.Builder(context).setPriority(Notification.PRIORITY_MIN)
             }
             return builder
-                .setContentTitle("Mas Browser جاهز للاستقبال")
+                .setContentTitle("MasCast جاهز للاستقبال")
                 .setContentText("بيستقبل من الموبايل في الخلفية")
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
                 .setOngoing(true)
                 .build()
         }
 
-        /** Shown only when something arrived while the TV would not open the picture by itself. */
         fun notifyWaiting(context: Context, title: String, kind: String, path: String, url: String) {
             channel(context, CHANNEL_INCOMING, "وصل من الموبايل", NotificationManager.IMPORTANCE_DEFAULT)
             val intent = Intent(context, CastActivity::class.java)
@@ -86,8 +85,7 @@ class CastService : Service() {
                 .putExtra(CastActivity.EXTRA_PATH, path)
                 .putExtra(CastActivity.EXTRA_URL, url)
                 .putExtra(CastActivity.EXTRA_TITLE, title)
-            val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-                (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             val open = PendingIntent.getActivity(context, 1, intent, flags)
             val builder = if (Build.VERSION.SDK_INT >= 26) {
                 Notification.Builder(context, CHANNEL_INCOMING)

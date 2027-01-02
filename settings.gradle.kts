@@ -12,4 +12,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "MasBrowser"
-include(":tv", ":phone", ":mobile")
+include(":tv", ":phone", ":mobile", ":casttv", ":castphone")

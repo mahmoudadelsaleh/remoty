@@ -11,8 +11,8 @@ android {
         applicationId = "com.mahmoudadel.masbrowser.tv"
         minSdk = 23
         targetSdk = 34
-        versionCode = 36
-        versionName = "0.1.35"
+        versionCode = 32
+        versionName = "0.1.31"
     }
 
     val keystoreFile = rootProject.file(providers.gradleProperty("MAS_KEYSTORE_FILE").get())
@@ -38,7 +38,7 @@ android {
     applicationVariants.all {
         outputs.all {
             val out = this as com.android.build.gradle.internal.api.BaseVariantOutputImpl
-            out.outputFileName = "MasCast-TV-${versionName}-${buildType.name}.apk"
+            out.outputFileName = "MasBrowser-TV-${versionName}-${buildType.name}.apk"
         }
     }
 

@@ -1,4 +1,4 @@
-package com.mahmoudadel.masbrowser.tv
+package com.mahmoudadel.mascast.tv
 
 import android.content.Context
 import android.content.Intent
@@ -7,28 +7,26 @@ import java.io.File
 import java.util.Locale
 
 /**
- * Receiving from the phone: what kind of thing arrived, where it is kept, and how it gets on
- * screen. No code and no pairing: the phone finds the TV on the same network and sends straight
- * away, exactly like the browsing control. That is why the app says plainly that anyone on the
- * Wi-Fi can send to the screen, and why receiving can be switched off from the TV menu.
+ * Receiving on the TV: what arrived, where it is kept, and how it gets on screen. There is no
+ * code and no pairing: the phone finds the TV on the same network and sends straight away. That
+ * is why the app says plainly that anyone on the Wi-Fi can send, and why receiving can be
+ * switched off from the TV.
  */
 object Cast {
 
-    private const val TAG = "MasBrowserTv/Cast"
-    const val PORT = 47823
+    private const val TAG = "MasCastTv/Cast"
 
     const val KIND_VIDEO = "video"
     const val KIND_AUDIO = "audio"
     const val KIND_IMAGE = "image"
 
-    /** When the TV was in another app, the last thing that arrived waits here for the next open. */
     @Volatile
     var pending: Pending? = null
 
     data class Pending(val kind: String, val path: String, val url: String, val title: String)
 
     private fun prefs(context: Context) =
-        context.getSharedPreferences("masbrowser_cast", Context.MODE_PRIVATE)
+        context.getSharedPreferences("mascast", Context.MODE_PRIVATE)
 
     fun enabled(context: Context): Boolean = prefs(context).getBoolean("enabled", true)
 
@@ -55,6 +53,12 @@ object Cast {
         }
     }
 
+    fun mimeOf(kind: String): String = when (kind) {
+        KIND_IMAGE -> "image/*"
+        KIND_AUDIO -> "audio/*"
+        else -> "video/*"
+    }
+
     /** Keeps letters and digits of every script, drops anything that could confuse a file path. */
     fun tidy(name: String): String {
         val base = name.substringAfterLast('/').substringAfterLast('\\').trim()
@@ -62,11 +66,7 @@ object Cast {
         return if (clean.isBlank()) "media" else clean
     }
 
-    /**
-     * Brings the cast screen up and reports what really happened: "screen" when it is on the TV
-     * now, "background" when the system kept it from opening (the TV was in another app), and
-     * "failed" when it could not be started at all. The phone repeats that honestly.
-     */
+    /** Brings the picture screen up and reports what really happened. */
     fun show(context: Context, kind: String, path: String, url: String, title: String): String {
         val intent = Intent(context, CastActivity::class.java)
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -97,7 +97,6 @@ object Cast {
         }
     }
 
-    /** Called when the browser comes back to the front: whatever could not show earlier shows now. */
     fun flushPending(context: Context): Boolean {
         val waiting = pending ?: return false
         pending = null
@@ -105,10 +104,20 @@ object Cast {
         return true
     }
 
+    fun prune(context: Context, keep: String) {
+        try {
+            val files = folder(context).listFiles() ?: return
+            for (file in files) {
+                if (file.absolutePath == keep) continue
+                if (System.currentTimeMillis() - file.lastModified() < 60_000L) continue
+                file.delete()
+            }
+        } catch (t: Throwable) {
+        }
+    }
 
     // region trusted phones
 
-    /** A phone is remembered by a stable id the phone keeps, with the name it showed the first time. */
     fun trusted(context: Context): List<Pair<String, String>> {
         val raw = prefs(context).getStringSet("trusted", emptySet()) ?: emptySet()
         return raw.mapNotNull { entry ->
@@ -146,17 +155,4 @@ object Cast {
     }
 
     // endregion
-
-    /** Old arrivals are dropped so the TV does not fill up; the file on screen is never touched. */
-    fun prune(context: Context, keep: String) {
-        try {
-            val files = folder(context).listFiles() ?: return
-            for (file in files) {
-                if (file.absolutePath == keep) continue
-                if (System.currentTimeMillis() - file.lastModified() < 60_000L) continue
-                file.delete()
-            }
-        } catch (t: Throwable) {
-        }
-    }
 }

@@ -1,4 +1,4 @@
-package com.mahmoudadel.masbrowser.phone
+package com.mahmoudadel.mascast.phone
 
 import android.app.Notification
 import android.app.NotificationChannel

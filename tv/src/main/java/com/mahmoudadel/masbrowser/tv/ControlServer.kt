@@ -150,7 +150,7 @@ class ControlServer(
             }
             if (path == "/ping") {
                 val response = JSONObject()
-                response.put("app", "MasCast")
+                response.put("app", "Mas Browser")
                 response.put("version", Wire.APP_VERSION)
                 send(socket, 200, response.toString())
                 Diagnostics.record(path, 200, from)

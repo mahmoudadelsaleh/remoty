@@ -1,10 +1,11 @@
-package com.mahmoudadel.masbrowser.tv
+package com.mahmoudadel.mascast.tv
 
 import android.content.Context
 import android.util.Log
 import org.json.JSONObject
 import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
@@ -14,16 +15,14 @@ import java.net.URLDecoder
 import java.util.Locale
 
 /**
- * What the phone sends to: one port on the LAN. There is no code to type: the first time a
- * phone shows up the TV asks about it on screen, and a phone that was approved is remembered,
- * so every later send goes straight through. Receiving can be switched off from the TV menu.
+ * What the phone sends to: one port on the LAN, no code and no pairing. The first time a phone
+ * shows up the TV asks about it, and a phone that was approved is remembered.
  *
- *   GET  /info                                   name, version, whether the TV is awake
- *   POST /cast/file?n=<name>&k=<kind>            raw bytes, played as soon as they land
- *   GET  /cast/link?u=<url>&t=<title>            a link the TV plays itself
- *   GET  /cast/play | /cast/pause | /cast/stop
- *   GET  /cast/seek?ms=<milliseconds>
- *   GET  /cast/state                             what is playing and where
+ *   GET  /info                                name, version, whether the TV is awake
+ *   POST /cast/file?n=<name>&k=<kind>&m=<mime>  raw bytes, played as soon as they land
+ *   GET  /cast/link?u=<url>&t=<title>          a link handed to the player
+ *   GET  /cast/stop                            closes what this app put on screen
+ *   GET  /media/<name>?t=<mime>                the file itself, for the player on the TV
  *
  * The body is read as bytes, never as text, and the declared length is checked against what
  * actually arrived so a dropped upload never becomes a broken file on the TV.
@@ -35,12 +34,10 @@ class CastServer(
 ) {
     interface Handler {
         fun ready(): Boolean
-        /** Asks the TV about a phone it has not seen before; true means it may send now. */
         fun approve(deviceId: String, deviceName: String): Boolean
-        fun receiveFile(file: File, kind: String, title: String): String
+        fun receiveFile(file: File, kind: String, title: String, mime: String): String
         fun receiveLink(url: String, kind: String, title: String): String
-        fun control(action: String, ms: Long)
-        fun state(): JSONObject
+        fun stop()
     }
 
     @Volatile
@@ -55,7 +52,7 @@ class CastServer(
                 val socket = ServerSocket(port)
                 socket.reuseAddress = true
                 server = socket
-                Log.i(TAG, "cast server on " + port)
+                Log.i(TAG, "receiving on " + port)
                 while (running) {
                     val client = try {
                         socket.accept()
@@ -67,7 +64,7 @@ class CastServer(
                     t.start()
                 }
             } catch (t: Throwable) {
-                Log.w(TAG, "cast server failed on " + port, t)
+                Log.w(TAG, "cannot listen on " + port, t)
             }
         }
         worker.isDaemon = true
@@ -119,6 +116,12 @@ class CastServer(
                 return
             }
 
+            // The player on the TV reads the file from here, so this one route carries no phone check.
+            if (path.startsWith("/media/")) {
+                serveMedia(socket, path.removePrefix("/media/"), params["t"] ?: "", lines)
+                return
+            }
+
             if (!path.startsWith("/cast/")) {
                 send(socket, 404, JSONObject().put("error", "not found").toString())
                 return
@@ -153,7 +156,7 @@ class CastServer(
                         return
                     }
                     Cast.prune(context, file.absolutePath)
-                    val shown = handler.receiveFile(file, kind, name)
+                    val shown = handler.receiveFile(file, kind, name, mime.ifBlank { Cast.mimeOf(kind) })
                     val json = JSONObject()
                     json.put("ok", true)
                     json.put("shown", shown)
@@ -177,26 +180,19 @@ class CastServer(
                     json.put("kind", kind)
                     send(socket, 200, json.toString())
                 }
-                path == "/cast/play" -> {
-                    handler.control("play", 0L)
-                    send(socket, 200, JSONObject().put("ok", true).toString())
-                }
-                path == "/cast/pause" -> {
-                    handler.control("pause", 0L)
-                    send(socket, 200, JSONObject().put("ok", true).toString())
-                }
                 path == "/cast/stop" -> {
-                    handler.control("stop", 0L)
+                    handler.stop()
                     send(socket, 200, JSONObject().put("ok", true).toString())
                 }
-                path == "/cast/seek" -> {
-                    handler.control("seek", (params["ms"] ?: "0").toLongOrNull() ?: 0L)
-                    send(socket, 200, JSONObject().put("ok", true).toString())
+                path == "/cast/state" -> {
+                    val json = JSONObject()
+                    json.put("ok", true)
+                    json.put("active", CastActivity.current != null)
+                    json.put("title", CastActivity.current?.titleText() ?: "")
+                    send(socket, 200, json.toString())
                 }
-                path == "/cast/state" -> send(socket, 200, handler.state().toString())
                 else -> send(socket, 404, JSONObject().put("error", "not found").toString())
             }
-            Log.i(TAG, method + " " + path + " from " + hostOf(socket))
         } catch (t: Throwable) {
             Log.w(TAG, "request failed: " + path, t)
         } finally {
@@ -204,10 +200,59 @@ class CastServer(
         }
     }
 
-    private fun hostOf(socket: Socket): String = try {
-        socket.inetAddress?.hostAddress ?: ""
-    } catch (t: Throwable) {
-        ""
+    /** Serves the file to the player on the TV, with the byte ranges a player needs to seek. */
+    private fun serveMedia(socket: Socket, rawName: String, mime: String, lines: List<String>) {
+        val name = File(decode(rawName)).name
+        val file = File(Cast.folder(context), name)
+        if (!file.exists() || !file.isFile) {
+            send(socket, 404, JSONObject().put("error", "no file").toString())
+            return
+        }
+        var start = 0L
+        var end = -1L
+        for (line in lines) {
+            val colon = line.indexOf(':')
+            if (colon <= 0) continue
+            if (line.substring(0, colon).trim().lowercase(Locale.US) != "range") continue
+            val match = Regex("bytes=(\\d*)-(\\d*)").find(line.substring(colon + 1).trim()) ?: continue
+            start = match.groupValues[1].toLongOrNull() ?: 0L
+            end = match.groupValues[2].toLongOrNull() ?: -1L
+        }
+        val total = file.length()
+        val last = if (end in 0 until total) end else total - 1
+        val partial = start > 0 || end >= 0
+        val length = if (total > 0) last - start + 1 else 0L
+        val head = StringBuilder()
+        head.append(if (partial && total > 0) "HTTP/1.1 206 Partial Content\r\n" else "HTTP/1.1 200 OK\r\n")
+        head.append("Content-Type: ").append(mime.ifBlank { "application/octet-stream" }).append("\r\n")
+        head.append("Content-Length: ").append(length).append("\r\n")
+        head.append("Accept-Ranges: bytes\r\n")
+        if (partial && total > 0) head.append("Content-Range: bytes ").append(start).append("-").append(last).append("/").append(total).append("\r\n")
+        head.append("Connection: close\r\n\r\n")
+        val out: OutputStream = socket.getOutputStream()
+        out.write(head.toString().toByteArray(Charsets.UTF_8))
+        if (lines.firstOrNull()?.startsWith("HEAD") == true) {
+            out.flush()
+            return
+        }
+        FileInputStream(file).use { source ->
+            var skipped = 0L
+            while (skipped < start) {
+                val moved = source.skip(start - skipped)
+                if (moved <= 0) break
+                skipped += moved
+            }
+            val buffer = ByteArray(128 * 1024)
+            var left = length
+            while (left > 0) {
+                val want = minOf(buffer.size.toLong(), left).toInt()
+                val read = source.read(buffer, 0, want)
+                if (read <= 0) break
+                out.write(buffer, 0, read)
+                left -= read
+            }
+        }
+        out.flush()
     }
 
     private fun readHead(input: InputStream): String? {
@@ -274,7 +319,7 @@ class CastServer(
     }
 
     private companion object {
-        const val TAG = "MasBrowserTv/CastSrv"
+        const val TAG = "MasCastTv/Server"
         const val MAX_BYTES = 1024L * 1024L * 1024L
     }
 }
