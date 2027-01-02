@@ -34,6 +34,10 @@ class MainActivity : Activity() {
     private lateinit var statusView: TextView
     private lateinit var textField: EditText
     private lateinit var smartField: EditText
+    private lateinit var castStatusView: TextView
+    private lateinit var castLinkField: EditText
+    private var castHost = ""
+    private var castBusy = false
 
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -48,9 +52,10 @@ class MainActivity : Activity() {
     private var dragFrom = 0f
     private val padRepeat = Handler(Looper.getMainLooper())
     private var repeatTask: Runnable? = null
-    private val pageTitles = listOf("التحكم", "مواقع سريعة", "الملفات")
+    private val pageTitles = listOf("التحكم", "مواقع سريعة", "الإرسال")
     private val scanRequest = 21
     private val fileRequest = 22
+    private val castRequest = 23
 
     private val sendText = Runnable {
         val target = remote
@@ -75,10 +80,12 @@ class MainActivity : Activity() {
         restore()
         connect(true)
         main.postDelayed(pollState, 800)
+        main.postDelayed(castPoll, 2500)
     }
 
     override fun onDestroy() {
         main.removeCallbacks(pollState)
+        main.removeCallbacks(castPoll)
         worker.shutdownNow()
         super.onDestroy()
     }
@@ -224,6 +231,7 @@ class MainActivity : Activity() {
         }
         paintPills()
         if (currentPage == 1) refreshQuickPage()
+        if (currentPage == pageTitles.size - 1) findTv()
     }
 
     private fun followScroll(scrollX: Int) {
@@ -233,6 +241,7 @@ class MainActivity : Activity() {
             currentPage = tab
             paintPills()
             if (currentPage == 1) refreshQuickPage()
+            if (currentPage == pageTitles.size - 1) findTv()
         }
     }
 
@@ -417,13 +426,44 @@ class MainActivity : Activity() {
     private fun filesPage(): View {
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
+
         val title = TextView(this)
-        title.text = "إرسال ملف للتلفزيون"
+        title.text = "إرسال للتلفاز"
         title.setTextColor(Design.TEXT)
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
         root.addView(title)
+
+        castStatusView = TextView(this)
+        castStatusView.text = "بدور على التلفزيون على نفس الشبكة…"
+        castStatusView.setTextColor(Design.TEXT_DIM)
+        castStatusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        castStatusView.setPadding(dp(4), dp(6), dp(4), dp(14))
+        root.addView(castStatusView)
+
+        root.addView(button("اختار صورة أو فيديو أو أغنية") { pickCastFile() },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(spacer(dp(10)))
-        root.addView(button("إرسال ملف للتلفزيون") { pickFile() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        val linkRow = LinearLayout(this)
+        linkRow.orientation = LinearLayout.HORIZONTAL
+        castLinkField = field("أو الصق لينك فيديو أو صورة", 0)
+        linkRow.addView(castLinkField, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        linkRow.addView(button("اعرض") { sendLinkToTv() }, LinearLayout.LayoutParams(dp(84), ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(linkRow)
+
+        root.addView(spacer(dp(16)))
+        root.addView(caption("اللي بيتشغل على التلفزيون"))
+        val controls = LinearLayout(this)
+        controls.orientation = LinearLayout.HORIZONTAL
+        controls.addView(button("تشغيل") { castControl("play") }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        controls.addView(button("إيقاف") { castControl("pause") }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        controls.addView(button("اقفل") { castControl("stop") }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(controls)
+
+        root.addView(spacer(dp(18)))
+        root.addView(caption("تثبيت تطبيق على التلفزيون"))
+        root.addView(button("إرسال ملف APK") { pickFile() },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(spacer(dp(18)))
         return root
     }
@@ -645,6 +685,11 @@ class MainActivity : Activity() {
         if (requestCode == fileRequest && resultCode == RESULT_OK) {
             val uri = data?.data
             if (uri != null) askPasswordThenSend(uri)
+            return
+        }
+        if (requestCode == castRequest && resultCode == RESULT_OK) {
+            val uri = data?.data
+            if (uri != null) sendToTv(uri)
             return
         }
         if (requestCode == scanRequest && resultCode == RESULT_OK) {
@@ -1110,6 +1155,185 @@ class MainActivity : Activity() {
             }
         )
     }
+
+    // region sending to the TV
+
+    private fun castStatus(text: String) {
+        if (!::castStatusView.isInitialized) return
+        castStatusView.text = text
+        castStatusView.setTextColor(
+            when {
+                text.startsWith("✓") -> Design.SUCCESS
+                text.contains("مش") || text.contains("لازم") || text.contains("رفض") -> Design.DANGER
+                else -> Design.TEXT_DIM
+            }
+        )
+    }
+
+    /** The TV is found the same way the remote finds it: mDNS first, then the network itself. */
+    private fun findTv(then: ((String) -> Unit)? = null) {
+        val typed = Digits.latin(ipField.text.toString().trim())
+        if (typed.isNotEmpty()) {
+            castHost = typed
+            castStatus("التلفزيون جاهز")
+            then?.invoke(typed)
+            return
+        }
+        val saved = prefs.getString("cast_host", "") ?: ""
+        if (saved.isNotEmpty()) {
+            castHost = saved
+            castStatus("التلفزيون جاهز")
+            then?.invoke(saved)
+            return
+        }
+        castStatus("بدور على التلفزيون على نفس الشبكة…")
+        Finder.browse(this) { host, _ ->
+            main.post { if (castHost.isEmpty()) { useTv(host); then?.invoke(host) } }
+        }
+        worker.execute {
+            Finder.sweep { host, _ ->
+                main.post { if (castHost.isEmpty()) { useTv(host); then?.invoke(host) } }
+            }
+        }
+    }
+
+    private fun useTv(host: String) {
+        castHost = host
+        prefs.edit().putString("cast_host", host).apply()
+        if (ipField.text.toString().trim().isEmpty()) {
+            ipField.setText(host)
+            connect(true)
+        }
+        castStatus("لقيت التلفزيون — جاهز للإرسال")
+    }
+
+    private fun tvHost(): String {
+        if (castHost.isNotEmpty()) return castHost
+        val typed = Digits.latin(ipField.text.toString().trim())
+        if (typed.isNotEmpty()) castHost = typed
+        return castHost
+    }
+
+    private fun pickCastFile() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+        intent.addCategory(Intent.CATEGORY_OPENABLE)
+        intent.type = "*/*"
+        startActivityForResult(intent, castRequest)
+    }
+
+    private fun sendToTv(uri: android.net.Uri) {
+        val host = tvHost()
+        if (host.isEmpty()) {
+            castStatus("مش لاقي التلفزيون — بجرب أدوّر تاني")
+            findTv { found -> sendToTv(uri) }
+            return
+        }
+        val name = CastSender.nameOf(this, uri)
+        val mime = contentResolver.getType(uri) ?: ""
+        val kind = CastSender.kindOf(name, mime)
+        castBusy = true
+        castStatus("ببعت " + name + "…")
+        worker.execute {
+            val reply = CastSender.sendFile(this, host, uri, name, kind) { percent ->
+                main.post { castStatus("ببعت " + name + " — " + percent + "%") }
+            }
+            main.post {
+                castBusy = false
+                reportCast(reply, name)
+                main.postDelayed({ refreshCastState() }, 900)
+            }
+        }
+    }
+
+    private fun sendLinkToTv() {
+        val raw = Digits.latin(castLinkField.text.toString().trim())
+        if (raw.isEmpty()) {
+            castStatus("الصق اللينك الأول")
+            return
+        }
+        val url = if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "https://" + raw
+        val host = tvHost()
+        if (host.isEmpty()) {
+            castStatus("مش لاقي التلفزيون — بجرب أدوّر تاني")
+            findTv { sendLinkToTv() }
+            return
+        }
+        castBusy = true
+        castStatus("ببعت اللينك للتلفزيون…")
+        worker.execute {
+            val reply = CastSender.sendLink(this, host, url, "")
+            main.post {
+                castBusy = false
+                reportCast(reply, url.substringAfterLast('/').ifBlank { "اللينك" })
+                main.postDelayed({ refreshCastState() }, 900)
+            }
+        }
+    }
+
+    private fun castControl(action: String) {
+        val host = tvHost()
+        if (host.isEmpty()) {
+            castStatus("مش لاقي التلفزيون")
+            return
+        }
+        worker.execute {
+            val reply = CastSender.control(this, host, action)
+            main.post {
+                when {
+                    reply.ok -> castStatus(
+                        when (action) {
+                            "pause" -> "وقفت التشغيل"
+                            "stop" -> "قفلت شاشة التلفزيون"
+                            else -> "شغلت"
+                        }
+                    )
+                    reply.trust -> castStatus("التلفزيون لازم يوافق على التليفون الأول — افتح تطبيق التلفزيون واضغط «أسمح»")
+                    else -> castStatus("التلفزيون مش مستجيب")
+                }
+                main.postDelayed({ refreshCastState() }, 700)
+            }
+        }
+    }
+
+    private fun reportCast(reply: CastSender.Reply, name: String) {
+        when {
+            reply.ok && reply.shown == "screen" -> castStatus("✓ بيتعرض على التلفزيون: " + name)
+            reply.ok && reply.shown == "background" ->
+                castStatus("وصل التلفزيون — هيتشغل أول ما تفتح تطبيق التلفزيون")
+            reply.ok -> castStatus("✓ اتبعت للتلفزيون: " + name)
+            reply.trust ->
+                castStatus("أول مرة: التلفزيون بيسأل عن التليفون. افتح تطبيق التلفزيون واضغط «أسمح»، وبعدها ابعت تاني")
+            reply.code == 413 -> castStatus("الملف كبير أوي على التلفزيون")
+            reply.code == 0 -> castStatus("مش واصل للتلفزيون — اتأكد إن الاتنين على نفس الواي فاي")
+            else -> castStatus("التلفزيون رفض الطلب (" + reply.code + ")")
+        }
+    }
+
+    private fun refreshCastState() {
+        val host = tvHost()
+        if (host.isEmpty() || castBusy) return
+        worker.execute {
+            val state = CastSender.state(this, host)
+            main.post {
+                if (castBusy) return@post
+                val active = state?.optBoolean("active") ?: false
+                if (active) {
+                    val title = state?.optString("title") ?: ""
+                    val playing = state?.optBoolean("playing") ?: false
+                    castStatus((if (playing) "شغال على التلفزيون: " else "متوقف على التلفزيون: ") + title)
+                }
+            }
+        }
+    }
+
+    private val castPoll = object : Runnable {
+        override fun run() {
+            if (currentPage == pageTitles.size - 1) refreshCastState()
+            main.postDelayed(this, 5000)
+        }
+    }
+
+    // endregion
 
     // region send a file to the TV
 

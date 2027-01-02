@@ -97,6 +97,11 @@ class MainActivity : Activity() {
     private var lastBackAt = 0L
     private var control: ControlServer? = null
     private var uploads: UploadServer? = null
+    private var cast: CastServer? = null
+
+    /** True while this screen is in front: the TV can only ask about a phone it can show. */
+    @Volatile
+    private var awake = false
     private var ftpBridge: FtpBridge? = null
     private var installMessage: String? = null
     private var installPackage: String? = null
@@ -133,6 +138,7 @@ class MainActivity : Activity() {
         hideMessage()
         control?.stop()
         uploads?.stop()
+        cast?.stop()
         ftpBridge?.stop()
         ftpBridge = null
         packageWatcher?.let {
@@ -144,6 +150,18 @@ class MainActivity : Activity() {
         packageWatcher = null
         Discovery.unregister()
         super.onDestroy()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        awake = true
+        // Something that arrived while the TV was in another app plays as soon as we are back.
+        main.postDelayed({ if (!isFinishing) Cast.flushPending(this) }, 800)
+    }
+
+    override fun onPause() {
+        awake = false
+        super.onPause()
     }
 
     // region UI
@@ -1047,7 +1065,7 @@ class MainActivity : Activity() {
         buildSheet(kind)
     }
 
-    private fun tabKinds(): List<Int> = listOf(PANEL_MENU, PANEL_QUICK, PANEL_CONTROL, PANEL_FILES)
+    private fun tabKinds(): List<Int> = listOf(PANEL_MENU, PANEL_QUICK, PANEL_CONTROL, PANEL_FILES, PANEL_CAST)
 
     private fun buildSheet(kind: Int) {
         closePanel()
@@ -1114,6 +1132,8 @@ class MainActivity : Activity() {
                     showControlInfo()
                     closePanel()
                 }
+                row(list, if (Cast.enabled(this)) "استقبال من الموبايل: شغال" else "استقبال من الموبايل: مقفول",
+                    "صور وفيديو وأغاني و GIF من الموبايل · أول مرة بس بيسأل") { showPanel(PANEL_CAST) }
                 row(list, "افصل الكل", "يقطع الأجهزة اللي بتتحكم دلوقتي") {
                     val dropped = control?.disconnectAll() ?: 0
                     closePanel()
@@ -1150,6 +1170,49 @@ class MainActivity : Activity() {
                 row(list, "مسح الكوكيز والبيانات", "بيمسح تسجيل الدخول والكاش — التطبيق يفضل زي ما هو") { confirmClearData() }
                 row(list, "حول التطبيق", "محمود عادل · الإصدار " + Wire.APP_VERSION) { showAbout() }
                 row(list, "خروج من التطبيق", "بيقفل المتصفح — بس بعد تأكيد") { confirmExit() }
+            }
+            PANEL_CAST -> {
+                row(list, if (Cast.enabled(this)) "الاستقبال: شغال" else "الاستقبال: مقفول",
+                    if (Cast.enabled(this)) "أي موبايل موثوق يبعت على طول — اضغط لو عايز تقفله"
+                    else "مفيش حاجة بتوصل — اضغط لو عايز تشغله") {
+                    Cast.setEnabled(this, !Cast.enabled(this))
+                    cast?.stop()
+                    cast = CastServer(this, Wire.CAST_PORT, castHandler)
+                    if (Cast.enabled(this)) cast?.start()
+                    showPanel(PANEL_CAST)
+                    showStatus(if (Cast.enabled(this)) "الاستقبال شغال" else "الاستقبال مقفول", false)
+                }
+                val phones = Cast.trusted(this)
+                sectionLabel(list, "الموبايلات الموثوقة")
+                if (phones.isEmpty()) {
+                    row(list, "مفيش موبايلات لسه", "أول ما تبعت من الموبايل هيظهر سؤال هنا: أسمح ولا أرفض") { }
+                } else {
+                    for (phone in phones) {
+                        val line = LinearLayout(this)
+                        line.orientation = LinearLayout.HORIZONTAL
+                        line.gravity = Gravity.CENTER_VERTICAL
+                        line.setPadding(0, 0, 0, dp(10))
+                        val label = TextView(this)
+                        label.text = phone.second
+                        label.setTextColor(Design.TEXT)
+                        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+                        line.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                        line.addView(smallChip("امسح", Design.DANGER) {
+                            Cast.untrust(this, phone.first)
+                            showPanel(PANEL_CAST)
+                            showStatus("اتمسح: " + phone.second, false)
+                        })
+                        list.addView(line)
+                    }
+                }
+                row(list, "امنع كل الموبايلات", "بيمسح الموثوقين ويرفض اللي هييجي بعد كده") {
+                    for (phone in Cast.trusted(this)) {
+                        Cast.untrust(this, phone.first)
+                        Cast.block(this, phone.first)
+                    }
+                    showPanel(PANEL_CAST)
+                    showStatus("اتمنع كل الموبايلات — تقدر توافق من جديد لو حبيت", false)
+                }
             }
             PANEL_CONTROL -> {
                 row(list, "الرئيسية", "صفحة مواقعك") { loadHome() }
@@ -1276,6 +1339,7 @@ class MainActivity : Activity() {
         PANEL_CHROME -> "شكل الشريط"
         PANEL_ZOOM -> "تكبير الصفحة"
         PANEL_FILES -> "الملفات"
+        PANEL_CAST -> "الاستقبال من الموبايل"
         else -> "القائمة"
     }
 
@@ -2320,6 +2384,9 @@ class MainActivity : Activity() {
                 if (panelKind == PANEL_FILES) showPanel(PANEL_FILES)
             }
         }.also { it.start() }
+        cast?.stop()
+        cast = CastServer(this, Wire.CAST_PORT, castHandler)
+        if (Cast.enabled(this)) cast?.start()
         Discovery.register(this, Wire.CONTROL_PORT)
         watchInstalls()
     }
@@ -2393,6 +2460,128 @@ class MainActivity : Activity() {
             }
         }
     }
+
+    // region receiving from the phone
+
+    private val castHandler = object : CastServer.Handler {
+        override fun ready(): Boolean = awake
+
+        override fun approve(deviceId: String, deviceName: String): Boolean {
+            if (deviceId.isBlank()) return false
+            if (Cast.isTrusted(this@MainActivity, deviceId)) return true
+            if (Cast.blocked(this@MainActivity).contains(deviceId)) return false
+            if (!awake) return false
+            val latch = CountDownLatch(1)
+            val allowed = java.util.concurrent.atomic.AtomicBoolean(false)
+            askDevice(deviceName) { verdict ->
+                if (verdict == "allow") {
+                    Cast.trust(this@MainActivity, deviceId, deviceName)
+                    allowed.set(true)
+                } else if (verdict == "deny") {
+                    Cast.block(this@MainActivity, deviceId)
+                }
+                latch.countDown()
+            }
+            try { latch.await(42, TimeUnit.SECONDS) } catch (t: Throwable) {}
+            if (allowed.get()) runOnUiThread { showStatus("اتسجل موبايل: " + deviceName, false) }
+            return allowed.get()
+        }
+
+        override fun receiveFile(file: File, kind: String, title: String): String {
+            val shown = Cast.show(this@MainActivity, kind, file.absolutePath, "", title)
+            runOnUiThread { showStatus("وصل من الموبايل: " + title, false) }
+            return shown
+        }
+
+        override fun receiveLink(url: String, kind: String, title: String): String {
+            val shown = Cast.show(this@MainActivity, kind, "", url, title)
+            runOnUiThread { showStatus("وصل لينك من الموبايل", false) }
+            return shown
+        }
+
+        override fun control(action: String, ms: Long) {
+            val screen = CastActivity.current ?: return
+            when (action) {
+                "play" -> screen.remotePlay()
+                "pause" -> screen.remotePause()
+                "stop" -> screen.remoteStop()
+                "seek" -> screen.remoteSeekTo(ms)
+            }
+        }
+
+        override fun state(): JSONObject {
+            val screen = CastActivity.current
+                ?: return JSONObject().put("ok", true).put("active", false)
+            if (Looper.myLooper() == Looper.getMainLooper()) return screen.snapshot()
+            var out: JSONObject? = null
+            val latch = CountDownLatch(1)
+            runOnUiThread {
+                out = screen.snapshot()
+                latch.countDown()
+            }
+            try { latch.await(2, TimeUnit.SECONDS) } catch (t: Throwable) {}
+            return out ?: JSONObject().put("ok", true).put("active", false)
+        }
+    }
+
+    /** Asks on the TV about a phone that has never sent before. One answer, then the card closes. */
+    private fun askDevice(deviceName: String, onAnswer: (String) -> Unit) {
+        val done = java.util.concurrent.atomic.AtomicBoolean(false)
+        val finish = { verdict: String ->
+            if (done.compareAndSet(false, true)) {
+                closeDialog()
+                onAnswer(verdict)
+            }
+        }
+        runOnUiThread {
+            if (!awake) {
+                finish("timeout")
+                return@runOnUiThread
+            }
+            closeDialog()
+            val box = LinearLayout(this)
+            box.orientation = LinearLayout.VERTICAL
+            box.setPadding(dp(44), dp(28), dp(44), dp(28))
+            box.background = Design.surface(this, Design.SURFACE, 24, Design.STROKE)
+
+            val heading = TextView(this)
+            heading.text = "جهاز جديد عايز يبعت للتلفزيون"
+            heading.setTextColor(Design.TEXT)
+            heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
+            box.addView(heading)
+
+            val name = TextView(this)
+            name.text = if (deviceName.isBlank()) "موبايل" else deviceName
+            name.setTextColor(Design.ACCENT)
+            name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 34f)
+            name.setPadding(0, dp(12), 0, dp(6))
+            box.addView(name)
+
+            val sub = TextView(this)
+            sub.text = "لو وافقت، هيتسجل كجهاز موثوق ومش هيسأل تاني."
+            sub.setTextColor(Design.TEXT_DIM)
+            sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            box.addView(sub)
+
+            val actions = LinearLayout(this)
+            actions.orientation = LinearLayout.HORIZONTAL
+            actions.setPadding(0, dp(20), 0, 0)
+            val allow = smallChip("أسمح", Design.SUCCESS) { finish("allow") }
+            actions.addView(allow)
+            actions.addView(smallChip("أرفض", Design.DANGER) { finish("deny") })
+            box.addView(actions)
+
+            val overlay = FrameLayout(this)
+            overlay.setBackgroundColor(0xE6000000.toInt())
+            overlay.addView(box, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+            root.addView(overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            dialog = overlay
+            allow.requestFocus()
+            main.postDelayed({ finish("timeout") }, 38_000)
+        }
+    }
+
+    // endregion
 
     private fun quickLinksJson(): JSONObject {
         if (Looper.myLooper() == Looper.getMainLooper()) return buildQuickLinks()
@@ -2600,6 +2789,7 @@ class MainActivity : Activity() {
         const val PANEL_SUGGEST = 7
         const val PANEL_CHROME = 8
         const val PANEL_ZOOM = 9
+        const val PANEL_CAST = 10
         const val PANEL_FILES = 3
         const val MEDIUM_IMAGE_LIMIT = 500L * 1024L
         const val LIGHT_IMAGE_LIMIT = 150L * 1024L
