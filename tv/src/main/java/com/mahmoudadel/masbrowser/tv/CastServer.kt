@@ -112,7 +112,7 @@ class CastServer(
 
             if (path == "/info") {
                 val json = JSONObject()
-                json.put("app", "Mas Browser")
+                json.put("app", "MasCast")
                 json.put("version", Wire.APP_VERSION)
                 json.put("ready", handler.ready())
                 send(socket, 200, json.toString())

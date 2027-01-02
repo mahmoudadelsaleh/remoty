@@ -114,12 +114,12 @@ class MainActivity : Activity() {
         titles.orientation = LinearLayout.VERTICAL
         titles.setPadding(dp(12), 0, 0, 0)
         val title = TextView(this)
-        title.text = "Mas Browser"
+        title.text = "MasCast"
         title.setTextColor(Design.TEXT)
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
         titles.addView(title)
         val subtitle = TextView(this)
-        subtitle.text = "ريموت التلفزيون · نفس شبكة الواي فاي"
+        subtitle.text = "ماس كاست · ريموت وإرسال للتلفزيون"
         subtitle.setTextColor(Design.TEXT_DIM)
         subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
         titles.addView(subtitle)
@@ -1355,7 +1355,21 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun askNotifications() {
+        if (android.os.Build.VERSION.SDK_INT < 33) return
+        try {
+            if (checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 31)
+            }
+        } catch (t: Throwable) {
+        }
+    }
+
     private fun reportCast(reply: CastSender.Reply, name: String) {
+        if (reply.ok) {
+            CastNotification.show(this, name, tvHost(), CastSender.kindOf(name, ""))
+            askNotifications()
+        }
         when {
             reply.ok && reply.shown == "screen" -> castStatus("✓ بيتعرض على التلفزيون: " + ltr(name))
             reply.ok && reply.shown == "background" ->

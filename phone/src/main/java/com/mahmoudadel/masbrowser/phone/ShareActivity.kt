@@ -246,6 +246,7 @@ class ShareActivity : Activity() {
     private fun done(reply: CastSender.Reply, name: String) {
         when {
             reply.ok -> {
+                CastNotification.show(this, name, host, CastSender.kindOf(name, ""))
                 status("✓ بيتعرض على التلفزيون: " + name)
                 Toast.makeText(this, "اتعرض على التلفزيون", Toast.LENGTH_SHORT).show()
                 main.postDelayed({ finish() }, 900)
