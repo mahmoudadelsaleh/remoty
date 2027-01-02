@@ -192,7 +192,7 @@ class CastActivity : Activity() {
         url = intent.getStringExtra(EXTRA_URL) ?: ""
         title = intent.getStringExtra(EXTRA_TITLE) ?: ""
         if (title.isBlank()) title = if (path.isNotBlank()) File(path).name else url.substringAfterLast('/')
-        chip.text = title
+        chip.text = "\u2066" + title + "\u2069"
         chip.animate().alpha(1f).setDuration(160).start()
         chip.postDelayed({ chip.animate().alpha(0f).setDuration(400).start() }, 5000)
         show(kind)

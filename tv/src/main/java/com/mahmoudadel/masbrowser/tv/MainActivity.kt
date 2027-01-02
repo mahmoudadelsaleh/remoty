@@ -97,8 +97,6 @@ class MainActivity : Activity() {
     private var lastBackAt = 0L
     private var control: ControlServer? = null
     private var uploads: UploadServer? = null
-    private var cast: CastServer? = null
-
     /** True while this screen is in front: the TV can only ask about a phone it can show. */
     @Volatile
     private var awake = false
@@ -138,7 +136,6 @@ class MainActivity : Activity() {
         hideMessage()
         control?.stop()
         uploads?.stop()
-        cast?.stop()
         ftpBridge?.stop()
         ftpBridge = null
         packageWatcher?.let {
@@ -155,12 +152,16 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         awake = true
+        CastHub.screen = this
+        CastHub.awake = true
         // Something that arrived while the TV was in another app plays as soon as we are back.
         main.postDelayed({ if (!isFinishing) Cast.flushPending(this) }, 800)
     }
 
     override fun onPause() {
         awake = false
+        CastHub.awake = false
+        if (CastHub.screen === this) CastHub.screen = null
         super.onPause()
     }
 
@@ -1176,9 +1177,7 @@ class MainActivity : Activity() {
                     if (Cast.enabled(this)) "أي موبايل موثوق يبعت على طول — اضغط لو عايز تقفله"
                     else "مفيش حاجة بتوصل — اضغط لو عايز تشغله") {
                     Cast.setEnabled(this, !Cast.enabled(this))
-                    cast?.stop()
-                    cast = CastServer(this, Wire.CAST_PORT, castHandler)
-                    if (Cast.enabled(this)) cast?.start()
+                    if (Cast.enabled(this)) CastHub.start(this) else CastHub.stop(this)
                     showPanel(PANEL_CAST)
                     showStatus(if (Cast.enabled(this)) "الاستقبال شغال" else "الاستقبال مقفول", false)
                 }
@@ -2384,9 +2383,7 @@ class MainActivity : Activity() {
                 if (panelKind == PANEL_FILES) showPanel(PANEL_FILES)
             }
         }.also { it.start() }
-        cast?.stop()
-        cast = CastServer(this, Wire.CAST_PORT, castHandler)
-        if (Cast.enabled(this)) cast?.start()
+        CastHub.start(this)
         Discovery.register(this, Wire.CONTROL_PORT)
         watchInstalls()
     }
@@ -2463,65 +2460,27 @@ class MainActivity : Activity() {
 
     // region receiving from the phone
 
-    private val castHandler = object : CastServer.Handler {
-        override fun ready(): Boolean = awake
-
-        override fun approve(deviceId: String, deviceName: String): Boolean {
-            if (deviceId.isBlank()) return false
-            if (Cast.isTrusted(this@MainActivity, deviceId)) return true
-            if (Cast.blocked(this@MainActivity).contains(deviceId)) return false
-            if (!awake) return false
-            val latch = CountDownLatch(1)
-            val allowed = java.util.concurrent.atomic.AtomicBoolean(false)
-            askDevice(deviceName) { verdict ->
-                if (verdict == "allow") {
-                    Cast.trust(this@MainActivity, deviceId, deviceName)
-                    allowed.set(true)
-                } else if (verdict == "deny") {
-                    Cast.block(this@MainActivity, deviceId)
-                }
-                latch.countDown()
+    /** Called by the receiving service when a phone it has never seen asks to send. */
+    fun askDeviceNow(deviceId: String, deviceName: String): Boolean {
+        val latch = CountDownLatch(1)
+        val allowed = java.util.concurrent.atomic.AtomicBoolean(false)
+        askDevice(deviceName) { verdict ->
+            if (verdict == "allow") {
+                Cast.trust(this, deviceId, deviceName)
+                allowed.set(true)
+            } else if (verdict == "deny") {
+                Cast.block(this, deviceId)
             }
-            try { latch.await(42, TimeUnit.SECONDS) } catch (t: Throwable) {}
-            if (allowed.get()) runOnUiThread { showStatus("اتسجل موبايل: " + deviceName, false) }
-            return allowed.get()
+            latch.countDown()
         }
+        try { latch.await(42, TimeUnit.SECONDS) } catch (t: Throwable) {}
+        if (allowed.get()) postStatus("اتسجل موبايل: " + deviceName)
+        return allowed.get()
+    }
 
-        override fun receiveFile(file: File, kind: String, title: String): String {
-            val shown = Cast.show(this@MainActivity, kind, file.absolutePath, "", title)
-            runOnUiThread { showStatus("وصل من الموبايل: " + title, false) }
-            return shown
-        }
-
-        override fun receiveLink(url: String, kind: String, title: String): String {
-            val shown = Cast.show(this@MainActivity, kind, "", url, title)
-            runOnUiThread { showStatus("وصل لينك من الموبايل", false) }
-            return shown
-        }
-
-        override fun control(action: String, ms: Long) {
-            val screen = CastActivity.current ?: return
-            when (action) {
-                "play" -> screen.remotePlay()
-                "pause" -> screen.remotePause()
-                "stop" -> screen.remoteStop()
-                "seek" -> screen.remoteSeekTo(ms)
-            }
-        }
-
-        override fun state(): JSONObject {
-            val screen = CastActivity.current
-                ?: return JSONObject().put("ok", true).put("active", false)
-            if (Looper.myLooper() == Looper.getMainLooper()) return screen.snapshot()
-            var out: JSONObject? = null
-            val latch = CountDownLatch(1)
-            runOnUiThread {
-                out = screen.snapshot()
-                latch.countDown()
-            }
-            try { latch.await(2, TimeUnit.SECONDS) } catch (t: Throwable) {}
-            return out ?: JSONObject().put("ok", true).put("active", false)
-        }
+    /** Safe from any thread: what arrived shows up on the status line. */
+    fun postStatus(text: String) {
+        runOnUiThread { showStatus(text, false) }
     }
 
     /** Asks on the TV about a phone that has never sent before. One answer, then the card closes. */

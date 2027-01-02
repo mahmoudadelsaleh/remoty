@@ -1158,6 +1158,9 @@ class MainActivity : Activity() {
 
     // region sending to the TV
 
+    /** A file name or a link stays in its own order inside an Arabic sentence. */
+    private fun ltr(text: String): String = "\u2066" + text + "\u2069"
+
     private fun castStatus(text: String) {
         if (!::castStatusView.isInitialized) return
         castStatusView.text = text
@@ -1232,10 +1235,10 @@ class MainActivity : Activity() {
         val mime = contentResolver.getType(uri) ?: ""
         val kind = CastSender.kindOf(name, mime)
         castBusy = true
-        castStatus("ببعت " + name + "…")
+        castStatus("ببعت " + ltr(name) + "…")
         worker.execute {
             val reply = CastSender.sendFile(this, host, uri, name, kind) { percent ->
-                main.post { castStatus("ببعت " + name + " — " + percent + "%") }
+                main.post { castStatus("ببعت " + ltr(name) + " — " + percent + "%") }
             }
             main.post {
                 castBusy = false
@@ -1297,10 +1300,10 @@ class MainActivity : Activity() {
 
     private fun reportCast(reply: CastSender.Reply, name: String) {
         when {
-            reply.ok && reply.shown == "screen" -> castStatus("✓ بيتعرض على التلفزيون: " + name)
+            reply.ok && reply.shown == "screen" -> castStatus("✓ بيتعرض على التلفزيون: " + ltr(name))
             reply.ok && reply.shown == "background" ->
                 castStatus("وصل التلفزيون — هيتشغل أول ما تفتح تطبيق التلفزيون")
-            reply.ok -> castStatus("✓ اتبعت للتلفزيون: " + name)
+            reply.ok -> castStatus("✓ اتبعت للتلفزيون: " + ltr(name))
             reply.trust ->
                 castStatus("أول مرة: التلفزيون بيسأل عن التليفون. افتح تطبيق التلفزيون واضغط «أسمح»، وبعدها ابعت تاني")
             reply.code == 413 -> castStatus("الملف كبير أوي على التلفزيون")
@@ -1320,7 +1323,7 @@ class MainActivity : Activity() {
                 if (active) {
                     val title = state?.optString("title") ?: ""
                     val playing = state?.optBoolean("playing") ?: false
-                    castStatus((if (playing) "شغال على التلفزيون: " else "متوقف على التلفزيون: ") + title)
+                    castStatus((if (playing) "شغال على التلفزيون: " else "متوقف على التلفزيون: ") + ltr(title))
                 }
             }
         }
