@@ -56,6 +56,7 @@ class MainActivity : Activity() {
     private val scanRequest = 21
     private val fileRequest = 22
     private val castRequest = 23
+    private val dlnaRequest = 24
 
     private val sendText = Runnable {
         val target = remote
@@ -460,6 +461,10 @@ class MainActivity : Activity() {
         controls.addView(button("اقفل") { castControl("stop") }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(controls)
 
+        root.addView(spacer(dp(10)))
+        root.addView(button("شاشة تانية على الشبكة (DLNA)") { pickDlnaFile() },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
         root.addView(spacer(dp(18)))
         root.addView(caption("تثبيت تطبيق على التلفزيون"))
         root.addView(button("إرسال ملف APK") { pickFile() },
@@ -685,6 +690,11 @@ class MainActivity : Activity() {
         if (requestCode == fileRequest && resultCode == RESULT_OK) {
             val uri = data?.data
             if (uri != null) askPasswordThenSend(uri)
+            return
+        }
+        if (requestCode == dlnaRequest && resultCode == RESULT_OK) {
+            val uri = data?.data
+            if (uri != null) sendViaDlna(uri)
             return
         }
         if (requestCode == castRequest && resultCode == RESULT_OK) {
@@ -1269,6 +1279,53 @@ class MainActivity : Activity() {
                 castBusy = false
                 reportCast(reply, url.substringAfterLast('/').ifBlank { "اللينك" })
                 main.postDelayed({ refreshCastState() }, 900)
+            }
+        }
+    }
+
+    private fun pickDlnaFile() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+        intent.addCategory(Intent.CATEGORY_OPENABLE)
+        intent.type = "*/*"
+        startActivityForResult(intent, dlnaRequest)
+    }
+
+    private fun sendViaDlna(uri: android.net.Uri) {
+        castBusy = true
+        castStatus("بدور على شاشات DLNA على الشبكة…")
+        val name = CastSender.nameOf(this, uri)
+        val mime = contentResolver.getType(uri) ?: "video/mp4"
+        val size = CastSender.sizeOf(this, uri)
+        worker.execute {
+            val renderers = Dlna.discover(4000)
+            main.post {
+                castBusy = false
+                when {
+                    renderers.isEmpty() -> castStatus("مفيش شاشة DLNA على الشبكة")
+                    renderers.size == 1 -> playDlna(renderers[0], uri, name, mime, size)
+                    else -> {
+                        val names = renderers.map { it.name }.toTypedArray()
+                        AlertDialog.Builder(this)
+                            .setTitle("اختار الشاشة")
+                            .setItems(names) { _, which -> playDlna(renderers[which], uri, name, mime, size) }
+                            .setNegativeButton("إلغاء", null)
+                            .show()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun playDlna(renderer: Dlna.Renderer, uri: android.net.Uri, name: String, mime: String, size: Long) {
+        castBusy = true
+        castStatus("ببعت لـ " + renderer.name + "…")
+        worker.execute {
+            val url = MediaServer.offer(this, uri, size, mime, name)
+            val ok = if (url == null) false else Dlna.play(renderer, url, name, mime)
+            main.post {
+                castBusy = false
+                if (ok) castStatus("✓ بيتعرض على: " + renderer.name)
+                else castStatus("الشاشة دي مش قادرة تشغيل الملف ده")
             }
         }
     }

@@ -280,6 +280,15 @@ class CastActivity : Activity() {
     private fun play(src: String, withVideo: Boolean) {
         stopPlayer()
         val exo = ExoPlayer.Builder(this).build()
+        // Taking the sound is what silences whatever the TV was playing, without anyone touching it.
+        val audio = androidx.media3.common.AudioAttributes.Builder()
+            .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+            .setContentType(
+                if (kind == Cast.KIND_AUDIO) androidx.media3.common.C.AUDIO_CONTENT_TYPE_MUSIC
+                else androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE
+            )
+            .build()
+        exo.setAudioAttributes(audio, true)
         player = exo
         if (withVideo) video.player = exo
         exo.addListener(object : Player.Listener {

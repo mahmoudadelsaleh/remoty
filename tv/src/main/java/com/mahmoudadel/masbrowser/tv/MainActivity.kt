@@ -1181,6 +1181,29 @@ class MainActivity : Activity() {
                     showPanel(PANEL_CAST)
                     showStatus(if (Cast.enabled(this)) "الاستقبال شغال" else "الاستقبال مقفول", false)
                 }
+                val canTakeover = android.provider.Settings.canDrawOverlays(this)
+                row(list, if (canTakeover) "ياخد الشاشة فورًا: مسموح" else "خلي اللي يتبعت ياخد الشاشة فورًا",
+                    if (canTakeover) "أي حاجة تتبعت بتوقّف اللي شغال وتظهر لوحدها — من غير ريموت"
+                    else "محتاج إذن «العرض فوق التطبيقات» عشان يظهر لوحده والتلفزيون في تطبيق تاني") {
+                    if (canTakeover) {
+                        showStatus("الإذن شغال — اللي يتبعت بياخد الشاشة لوحده", false)
+                    } else {
+                        try {
+                            startActivity(
+                                Intent(
+                                    android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:" + packageName)
+                                )
+                            )
+                        } catch (t: Throwable) {
+                            try {
+                                startActivity(Intent(android.provider.Settings.ACTION_SETTINGS))
+                            } catch (e: Throwable) {
+                                showStatus("مش قادر أفتح الإعدادات من هنا", false)
+                            }
+                        }
+                    }
+                }
                 val phones = Cast.trusted(this)
                 sectionLabel(list, "الموبايلات الموثوقة")
                 if (phones.isEmpty()) {

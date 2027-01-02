@@ -145,7 +145,64 @@ class ShareActivity : Activity() {
                     prefs.edit().putString("cast_host", found).apply()
                     send()
                 } else {
-                    status("مفيش تلفزيون على الشبكة — افتح تطبيق التلفزيون مرة واحدة وشوف الواي فاي")
+                    dlnaFallback()
+                }
+            }
+        }
+    }
+
+    /** No Mas Browser screen answered, so a plain DLNA screen on the network gets a turn. */
+    private fun dlnaFallback() {
+        status("مفيش Mas Browser — بدور على شاشة DLNA…")
+        worker.execute {
+            val renderers = Dlna.discover(4000)
+            main.post {
+                when {
+                    renderers.isEmpty() -> {
+                        status("مفيش شاشة على الشبكة — اتأكد إن التلفزيون والتليفون على نفس الواي فاي")
+                        actions.visibility = View.VISIBLE
+                    }
+                    renderers.size == 1 -> playDlna(renderers[0])
+                    else -> showRenderers(renderers)
+                }
+            }
+        }
+    }
+
+    private fun showRenderers(renderers: List<Dlna.Renderer>) {
+        status("اختار الشاشة:")
+        actions.removeAllViews()
+        for (renderer in renderers.take(3)) {
+            actions.addView(action(renderer.name) { playDlna(renderer) })
+        }
+        actions.addView(action("قفل") { finish() })
+        actions.visibility = View.VISIBLE
+    }
+
+    private fun playDlna(renderer: Dlna.Renderer) {
+        if (busy) return
+        busy = true
+        status("ببعت لـ " + renderer.name + "…")
+        val local = stream
+        val link = text
+        worker.execute {
+            var ok = false
+            if (local != null) {
+                val name = CastSender.nameOf(this, local)
+                val mime = contentResolver.getType(local) ?: "video/mp4"
+                val size = CastSender.sizeOf(this, local)
+                val url = MediaServer.offer(this, local, size, mime, name)
+                if (url != null) ok = Dlna.play(renderer, url, name, mime)
+            } else if (link.isNotBlank()) {
+                ok = Dlna.play(renderer, link, "رابط", "video/mp4")
+            }
+            main.post {
+                busy = false
+                if (ok) {
+                    status("✓ بيتعرض على: " + renderer.name)
+                    main.postDelayed({ finish() }, 1000)
+                } else {
+                    status("الشاشة دي مش قادرة تشغل الملف ده")
                     actions.visibility = View.VISIBLE
                 }
             }
