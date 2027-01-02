@@ -47,6 +47,8 @@ class ControlServer(
         fun saveQuick(index: Int, title: String, url: String)
         fun removeQuick(index: Int)
         fun moveQuick(index: Int, delta: Int)
+        fun message(text: String)
+        fun closeMessage()
     }
 
     private val clients = ConcurrentHashMap<String, Long>()
@@ -187,6 +189,20 @@ class ControlServer(
                 }
                 path == "/text" -> {
                     handler.text(params["v"] ?: "")
+                    response = JSONObject().put("ok", true)
+                }
+                path == "/message" -> {
+                    val text = params["v"] ?: ""
+                    if (text.isBlank()) {
+                        code = 400
+                        response = JSONObject().put("error", "v")
+                    } else {
+                        handler.message(text)
+                        response = JSONObject().put("ok", true)
+                    }
+                }
+                path == "/message/close" -> {
+                    handler.closeMessage()
                     response = JSONObject().put("ok", true)
                 }
                 path == "/url" -> {

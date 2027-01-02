@@ -84,6 +84,7 @@ class MainActivity : Activity() {
     private var sheetContent: LinearLayout? = null
     private val sheetPills = HashMap<Int, TextView>()
     private var qrOverlay: View? = null
+    private var messageOverlay: View? = null
     private var dialog: View? = null
     private var fullscreenView: View? = null
     private var currentUrl: String = Wire.HOME_URL
@@ -129,6 +130,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         main.removeCallbacks(diagTick)
+        hideMessage()
         control?.stop()
         uploads?.stop()
         ftpBridge?.stop()
@@ -924,6 +926,10 @@ class MainActivity : Activity() {
             }
             if (panel != null && (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE)) {
                 closePanel()
+                return true
+            }
+            if (messageOverlay != null && (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE || code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER)) {
+                hideMessage()
                 return true
             }
             if (code == KeyEvent.KEYCODE_GUIDE || code == KeyEvent.KEYCODE_INFO) {
@@ -1733,6 +1739,48 @@ class MainActivity : Activity() {
         if (store.autoHideChrome) main.postDelayed(hideChromeTask, 2500)
     }
 
+    /** A short message from the phone, full screen and warm. */
+    private fun showMessage(text: String) {
+        hideMessage()
+        val overlay = FrameLayout(this)
+        overlay.setBackgroundColor(0xF20A0E14.toInt())
+        overlay.isClickable = true
+
+        val column = LinearLayout(this)
+        column.orientation = LinearLayout.VERTICAL
+        column.gravity = Gravity.CENTER
+        column.setPadding(dp(90), dp(60), dp(90), dp(60))
+
+        val body = TextView(this)
+        body.text = text
+        body.setTextColor(0xFFFFD8A8.toInt())
+        body.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (text.length <= 24) 92f else if (text.length <= 60) 64f else 44f)
+        body.gravity = Gravity.CENTER
+        body.setLineSpacing(dp(12).toFloat(), 1.1f)
+        column.addView(body)
+
+        val hint = TextView(this)
+        hint.text = "رجوع يقفل الرسالة"
+        hint.setTextColor(0xFF7C8798.toInt())
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+        hint.gravity = Gravity.CENTER
+        hint.setPadding(0, dp(34), 0, 0)
+        column.addView(hint)
+
+        overlay.addView(column, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        overlay.alpha = 0f
+        root.addView(overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        overlay.animate().alpha(1f).setDuration(180).start()
+        messageOverlay = overlay
+        showStatus("وصلت رسالة من الموبايل", false)
+    }
+
+    private fun hideMessage() {
+        val view = messageOverlay ?: return
+        root.removeView(view)
+        messageOverlay = null
+    }
+
     private fun chromeScaleLabel(): String = when (store.chromeScale) {
         0 -> "صغير"
         2 -> "كبير"
@@ -2326,6 +2374,14 @@ class MainActivity : Activity() {
                 loadHome()
                 if (panelKind == PANEL_QUICK) showPanel(PANEL_QUICK)
             }
+        }
+
+        override fun message(text: String) {
+            runOnUiThread { showMessage(text) }
+        }
+
+        override fun closeMessage() {
+            runOnUiThread { hideMessage() }
         }
 
         override fun moveQuick(index: Int, delta: Int) {

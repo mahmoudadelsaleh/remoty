@@ -357,6 +357,12 @@ class MainActivity : Activity() {
         pageRow.addView(pagePad("▼ صفحة", { key("pagedown") }, { key("bottom") }))
         root.addView(pageRow)
 
+        val messageRow = LinearLayout(this)
+        messageRow.orientation = LinearLayout.HORIZONTAL
+        messageRow.setPadding(0, dp(8), 0, 0)
+        messageRow.addView(button("رسالة للتلفاز") { showMessageDialog() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(messageRow)
+
         val arrowsRow = LinearLayout(this)
         arrowsRow.orientation = LinearLayout.HORIZONTAL
         arrowsRow.setPadding(0, dp(8), 0, 0)
@@ -477,6 +483,65 @@ class MainActivity : Activity() {
     }
 
     private fun arrowsReversed(): Boolean = prefs.getBoolean("reverse_arrows", true)
+
+    /** A short message that takes over the TV screen. */
+    private fun showMessageDialog() {
+        if (remote == null) {
+            status("اتصل بالتلفزيون الأول")
+            return
+        }
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(dp(16), dp(10), dp(16), dp(10))
+        val field = EditText(this)
+        field.setText(prefs.getString("last_message", ""))
+        field.setHint("اكتب رسالة قصيرة للتلفاز")
+        field.setTextColor(Design.TEXT)
+        field.setHintTextColor(Design.TEXT_DIM)
+        field.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+        field.minLines = 2
+        field.background = Design.surface(this, Design.SURFACE_HIGH, Design.RADIUS_CARD, Design.STROKE)
+        field.setPadding(dp(14), dp(12), dp(14), dp(12))
+        box.addView(field, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        val actions = LinearLayout(this)
+        actions.orientation = LinearLayout.HORIZONTAL
+        actions.setPadding(0, dp(10), 0, 0)
+        actions.addView(small("أرسل", Design.ACCENT) {
+            val text = field.text.toString().trim()
+            if (text.isEmpty()) {
+                status("اكتب الرسالة الأول")
+            } else {
+                prefs.edit().putString("last_message", text).apply()
+                sendMessage("/message?v=" + Remote.encode(text), "الرسالة وصلت التلفزيون")
+            }
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        actions.addView(small("اقفل الشاشة", Design.TEXT) {
+            sendMessage("/message/close", "قفلت الرسالة")
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        box.addView(actions)
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("رسالة للتلفاز")
+            .setView(box)
+            .setNegativeButton("إلغاء", null)
+            .create()
+        dialog.show()
+    }
+
+    private fun sendMessage(path: String, done: String) {
+        val target = remote
+        if (target == null) {
+            status("اتصل بالتلفزيون الأول")
+            return
+        }
+        worker.execute {
+            val result = target.control(path)
+            main.post {
+                if (result == null) status("التلفزيون مش واصل") else status(done)
+            }
+        }
+    }
 
     /** A pad that repeats while held: one press, then 400ms, then every 80ms. */
     private fun repeatPad(label: String, action: () -> Unit): TextView {
