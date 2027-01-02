@@ -38,7 +38,7 @@ android {
     applicationVariants.all {
         outputs.all {
             val out = this as com.android.build.gradle.internal.api.BaseVariantOutputImpl
-            out.outputFileName = "MasBrowser-TV-${versionName}-${buildType.name}.apk"
+            out.outputFileName = "MasCast-TV-${versionName}-${buildType.name}.apk"
         }
     }
 
