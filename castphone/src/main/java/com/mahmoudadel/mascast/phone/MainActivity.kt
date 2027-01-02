@@ -180,7 +180,7 @@ class MainActivity : Activity() {
             return
         }
         status("بدور على التلفزيون على الشبكة…")
-        Finder.browse(this) { address, _ ->
+        Finder.browse(this@MainActivity) { address, _ ->
             main.post {
                 if (host.isBlank()) {
                     useTv(address)
@@ -211,7 +211,7 @@ class MainActivity : Activity() {
             if (host.isNotBlank() && !busy) {
                 val target = host
                 worker.execute {
-                    val state = CastSender.state(this, target)
+                    val state = CastSender.state(this@MainActivity, target)
                     main.post {
                         if (!busy && state?.optBoolean("active") == true) {
                             val title = state.optString("title")
@@ -258,7 +258,7 @@ class MainActivity : Activity() {
         status("ببعت " + ltr(name) + "…")
         val target = host
         worker.execute {
-            val reply = CastSender.sendFile(this, target, uri, name, kind) { percent ->
+            val reply = CastSender.sendFile(this@MainActivity, target, uri, name, kind) { percent ->
                 main.post { status("ببعت " + ltr(name) + " — " + percent + "%") }
             }
             main.post {
@@ -283,7 +283,7 @@ class MainActivity : Activity() {
         status("ببعت اللينك للتلفزيون…")
         val target = host
         worker.execute {
-            val reply = CastSender.sendLink(this, target, url, "")
+            val reply = CastSender.sendLink(this@MainActivity, target, url, "")
             main.post {
                 busy = false
                 report(reply, url.substringAfterLast('/').ifBlank { "اللينك" }, "video")
@@ -294,11 +294,11 @@ class MainActivity : Activity() {
     private fun report(reply: CastSender.Reply, name: String, kind: String) {
         when {
             reply.ok && reply.shown == "player" -> {
-                CastNotification.show(this, name, host, kind)
+                CastNotification.show(this@MainActivity, name, host, kind)
                 status("✓ بيتشغل على التلفزيون: " + ltr(name))
             }
             reply.ok && reply.shown == "screen" -> {
-                CastNotification.show(this, name, host, kind)
+                CastNotification.show(this@MainActivity, name, host, kind)
                 status("✓ بيتعرض على شاشة التلفزيون: " + ltr(name))
             }
             reply.ok && reply.shown == "background" ->
@@ -321,9 +321,9 @@ class MainActivity : Activity() {
         }
         val target = host
         worker.execute {
-            val reply = CastSender.control(this, target, "stop")
+            val reply = CastSender.control(this@MainActivity, target, "stop")
             main.post {
-                CastNotification.clear(this)
+                CastNotification.clear(this@MainActivity)
                 status(if (reply.ok) "قفلت شاشة MasCast على التلفزيون" else "التلفزيون مش مستجيب")
             }
         }
@@ -346,7 +346,7 @@ class MainActivity : Activity() {
                 when {
                     renderers.isEmpty() -> status("مفيش شاشة DLNA على الشبكة")
                     renderers.size == 1 -> playDlna(renderers[0], uri, name, mime, size)
-                    else -> AlertDialog.Builder(this)
+                    else -> AlertDialog.Builder(this@MainActivity)
                         .setTitle("اختار الشاشة")
                         .setItems(renderers.map { it.name }.toTypedArray()) { _, which ->
                             playDlna(renderers[which], uri, name, mime, size)
@@ -362,7 +362,7 @@ class MainActivity : Activity() {
         busy = true
         status("ببعت لـ " + renderer.name + "…")
         worker.execute {
-            val url = MediaServer.offer(this, uri, size, mime, name)
+            val url = MediaServer.offer(this@MainActivity, uri, size, mime, name)
             val ok = if (url == null) false else Dlna.play(renderer, url, name, mime)
             main.post {
                 busy = false

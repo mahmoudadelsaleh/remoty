@@ -133,7 +133,7 @@ class ShareActivity : Activity() {
         status("بدور على التلفزيون على نفس الشبكة…")
         worker.execute {
             var found = ""
-            Finder.browse(this) { address, _ -> if (found.isEmpty()) found = address }
+            Finder.browse(this@ShareActivity) { address, _ -> if (found.isEmpty()) found = address }
             Finder.sweep { address, _ -> if (found.isEmpty()) found = address }
             val deadline = System.currentTimeMillis() + 7000
             while (found.isEmpty() && System.currentTimeMillis() < deadline) {
@@ -188,10 +188,10 @@ class ShareActivity : Activity() {
         worker.execute {
             var ok = false
             if (local != null) {
-                val name = CastSender.nameOf(this, local)
+                val name = CastSender.nameOf(this@ShareActivity, local)
                 val mime = contentResolver.getType(local) ?: "video/mp4"
-                val size = CastSender.sizeOf(this, local)
-                val url = MediaServer.offer(this, local, size, mime, name)
+                val size = CastSender.sizeOf(this@ShareActivity, local)
+                val url = MediaServer.offer(this@ShareActivity, local, size, mime, name)
                 if (url != null) ok = Dlna.play(renderer, url, name, mime)
             } else if (link.isNotBlank()) {
                 ok = Dlna.play(renderer, link, "رابط", "video/mp4")
@@ -221,7 +221,7 @@ class ShareActivity : Activity() {
             status("ببعت اللينك للتلفزيون…")
             busy = true
             worker.execute {
-                val reply = CastSender.sendLink(this, host, link, "")
+                val reply = CastSender.sendLink(this@ShareActivity, host, link, "")
                 main.post { busy = false; done(reply, link.take(40)) }
             }
             return
@@ -230,13 +230,13 @@ class ShareActivity : Activity() {
             status("مفيش حاجة أرسلها")
             return
         }
-        val name = CastSender.nameOf(this, local)
+        val name = CastSender.nameOf(this@ShareActivity, local)
         val mime = contentResolver.getType(local) ?: ""
         val kind = CastSender.kindOf(name, mime)
         busy = true
         status("ببعت " + name + "…")
         worker.execute {
-            val reply = CastSender.sendFile(this, host, local, name, kind) { percent ->
+            val reply = CastSender.sendFile(this@ShareActivity, host, local, name, kind) { percent ->
                 main.post { status("ببعت " + name + " — " + percent + "%") }
             }
             main.post { busy = false; done(reply, name) }
@@ -246,7 +246,7 @@ class ShareActivity : Activity() {
     private fun done(reply: CastSender.Reply, name: String) {
         when {
             reply.ok -> {
-                CastNotification.show(this, name, host, CastSender.kindOf(name, ""))
+                CastNotification.show(this@ShareActivity, name, host, CastSender.kindOf(name, ""))
                 status("✓ بيتعرض على التلفزيون: " + name)
                 Toast.makeText(this, "اتعرض على التلفزيون", Toast.LENGTH_SHORT).show()
                 main.postDelayed({ finish() }, 900)

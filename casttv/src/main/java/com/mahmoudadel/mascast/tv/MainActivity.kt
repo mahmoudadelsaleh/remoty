@@ -28,7 +28,7 @@ class MainActivity : Activity() {
     private lateinit var root: FrameLayout
     private lateinit var statusView: TextView
     private lateinit var list: LinearLayout
-    private lateinit var dialog: View?
+    private var dialog: View? = null
     private val main = Handler(Looper.getMainLooper())
 
     @Volatile
